@@ -1,0 +1,36 @@
+{
+  "name": "vex-lang",
+  "displayName": "vex lang",
+  "description": "Syntax highlighting and editor configuration for vex lang (.vex)",
+  "version": "1.2.0",
+  "publisher": "vex-lib",
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "vex",
+        "aliases": [
+          "vex",
+          "Vex",
+          "vex lang"
+        ],
+        "extensions": [
+          ".vex"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vex",
+        "scopeName": "source.vex",
+        "path": "./syntaxes/vex.tmLanguage.json"
+      }
+    ]
+  }
+}

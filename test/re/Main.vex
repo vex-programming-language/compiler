@@ -1,0 +1,266 @@
+#package test.re
+
+#import core.lang.Console
+#import core.math.Math
+#import core.re.MemoryArena
+#import core.re.Transient
+#import core.re.TypeId
+#import core.re.TryCode
+#import core.re.Try
+#import core.re.Hash
+#import core.re.SpinLock
+#import core.re.Platform
+#import core.re.File
+#import core.re.StringBuilder
+#import core.re.ByteBuffer
+#import core.re.Variable
+#import core.re.Varchar
+#import core.re.BitPool
+#import core.re.Array
+#import core.re.List
+#import core.re.ChunkedList
+#import core.re.Deque
+#import core.re.Queue
+#import core.re.Stack
+#import core.re.Ring
+#import core.re.HashMap
+#import core.re.HashSet
+#import core.re.LinkedList
+#import core.re.SymbolTable
+
+/**
+ * Comprehensive verification suite for the native vex.re standard library.
+ */
+final class Main {
+    /**
+     * Runs all vex.re unit and edge-case tests.
+     *
+     * @param args CLI arguments
+     * @return 0 on full pass, non-zero on failure
+     */
+    i32 main(string... args) {
+        MemoryArena arena = MemoryArena();
+        push_context (arena) {
+            Array<i32> arr = Array(4);
+            for (i32 i = 0; i < 10; i++) {
+                Array.push(arr, i * 10);
+            }
+            if (Array.len(arr) != 10 || Array.get(arr, 9) != 90 || Array.pop(arr) != 90) {
+                Console.print("FAIL Array");
+                return 1;
+            }
+            Array.close(arr);
+            deconstruct(arr);
+        }
+        if (MemoryArena.activeBytes(arena) != 0) {
+            Console.print("FAIL MemoryArena activeBytes=", MemoryArena.activeBytes(arena));
+            return 1;
+        }
+        MemoryArena.reset(arena);
+        deconstruct(arena);
+
+        Transient.reset();
+        u64 tid = TypeId.make(3, 42, false);
+        if (!TypeId.isValid(tid) || TypeId.classTag(tid) != 42 || TypeId.projectId(tid) != 3) {
+            Console.print("FAIL TypeId");
+            return 1;
+        }
+
+        Try<i32> okTry = Try(77);
+        Try<i32> errTry = Try(4, 0);
+        if (!Try.isOk(okTry) || Try.unwrapOr(okTry, 0) != 77 || Try.isOk(errTry) || Try.unwrapOr(errTry, -1) != -1) {
+            Console.print("FAIL Try");
+            return 1;
+        }
+
+        chars vexChars = "vex";
+        if (Hash.stringFnv1a("vex") != Hash.charsFnv1a(vexChars)) {
+            Console.print("FAIL Hash");
+            return 1;
+        }
+
+        SpinLock lk = SpinLock();
+        if (!SpinLock.tryLock(lk, 100)) {
+            Console.print("FAIL SpinLock");
+            return 1;
+        }
+        SpinLock.unlock(lk);
+
+        if (Platform.pageSize() == 0 || Platform.cpuCount() == 0) {
+            Console.print("FAIL Platform");
+            return 1;
+        }
+        Console.print("Platform=", Platform.name(), " page=", Platform.pageSize());
+
+        string tmpPath = "/tmp/vex_re_test_file.txt";
+        File wf = File(tmpPath, OpenMode.writeTruncate);
+        if (!File.isOpen(wf)) {
+            Console.print("FAIL File open write");
+            return 1;
+        }
+        (discard) File.writeString(wf, "hello vex.re");
+        deconstruct(wf);
+
+        File rf = File(tmpPath, OpenMode.readOnly);
+        chars rbuf = chars(32);
+        i64 nread = File.readInto(rf, rbuf, 32);
+        deconstruct(rf);
+        if (nread != 12 || rbuf[0] != 'h' || rbuf[11] != 'e') {
+            Console.print("FAIL File read n=", nread);
+            return 1;
+        }
+        (discard) File.remove(tmpPath);
+
+        StringBuilder sb = StringBuilder();
+        StringBuilder.append(sb, "vex:");
+        StringBuilder.appendI64(sb, -42);
+        StringBuilder.appendChar(sb, ':');
+        StringBuilder.appendU64(sb, 99);
+        if (StringBuilder.toString(sb) != "vex:-42:99") {
+            Console.print("FAIL StringBuilder=", StringBuilder.toString(sb));
+            return 1;
+        }
+
+        ByteBuffer bb = ByteBuffer();
+        ByteBuffer.writeU32LE(bb, 0x12345678);
+        if (ByteBuffer.readU32LE(bb, 0) != 0x12345678) {
+            Console.print("FAIL ByteBuffer");
+            return 1;
+        }
+
+        Variable v23 = Variable("12345678901234567890123", 11);
+        Variable v24 = Variable("123456789012345678901234", 22);
+        if (Variable.truncated(v23) || !Variable.truncated(v24) || Variable.payload(v23) != 11) {
+            Console.print("FAIL Variable");
+            return 1;
+        }
+
+        Varchar vc = Varchar("ab\xc3\xa9xy", 3);
+        if (Varchar.charLen(vc) != 3 || !Varchar.wasTruncated(vc) || Varchar.byteLen(vc) != 4) {
+            Console.print("FAIL Varchar charLen=", Varchar.charLen(vc), " byteLen=", Varchar.byteLen(vc));
+            return 1;
+        }
+
+        BitPool<u64> pool = BitPool(4);
+        i32 s0 = BitPool.claim(pool);
+        u32 g0 = BitPool.generation(pool, s0);
+        (discard) BitPool.set(pool, s0, g0, 12345);
+        if (!BitPool.isAlive(pool, s0, g0) || BitPool.get(pool, s0, g0) != 12345) {
+            Console.print("FAIL BitPool get");
+            return 1;
+        }
+        (discard) BitPool.release(pool, s0, g0);
+        if (BitPool.isAlive(pool, s0, g0)) {
+            Console.print("FAIL BitPool stale gen");
+            return 1;
+        }
+
+        List<i32> lst = List(2);
+        List.add(lst, 1);
+        List.add(lst, 3);
+        List.insert(lst, 1, 2);
+        if (List.len(lst) != 3 || List.get(lst, 1) != 2 || List.removeAt(lst, 1) != 2) {
+            Console.print("FAIL List");
+            return 1;
+        }
+
+        ChunkedList<i32> cl = ChunkedList(4);
+        for (i32 i = 0; i < 9; i++) {
+            ChunkedList.add(cl, i + 1);
+        }
+        if (ChunkedList.len(cl) != 9 || ChunkedList.get(cl, 8) != 9) {
+            Console.print("FAIL ChunkedList");
+            return 1;
+        }
+
+        Deque<i32> dq = Deque(4);
+        Deque.pushBack(dq, 2);
+        Deque.pushFront(dq, 1);
+        Deque.pushBack(dq, 3);
+        if (Deque.popFront(dq) != 1 || Deque.popBack(dq) != 3 || Deque.popFront(dq) != 2) {
+            Console.print("FAIL Deque");
+            return 1;
+        }
+
+        Queue<i32> q = Queue(4);
+        Queue.enqueue(q, 10);
+        Queue.enqueue(q, 20);
+        if (Queue.dequeue(q) != 10 || Queue.dequeue(q) != 20) {
+            Console.print("FAIL Queue");
+            return 1;
+        }
+
+        Stack<i32> st = Stack();
+        Stack.push(st, 5);
+        Stack.push(st, 6);
+        if (Stack.pop(st) != 6 || Stack.pop(st) != 5) {
+            Console.print("FAIL Stack");
+            return 1;
+        }
+
+        Ring<i32> rng = Ring(2);
+        i32[] outArr = i32[1];
+        i32[] outSl = outArr[0, 1];
+        i32[] srcArr = i32[3];
+        srcArr[0] = 10;
+        srcArr[1] = 20;
+        srcArr[2] = 30;
+        i32[] cpArr = Array.copy(srcArr[0, 2]);
+        srcArr[0] = 999;
+        if (cpArr.len != 2 || cpArr[0] != 10 || cpArr[1] != 20) {
+            Console.print("FAIL Array.copy");
+            return 1;
+        }
+        deconstruct(cpArr);
+        deconstruct(srcArr);
+        if (!Ring.tryPush(rng, 42) || !Ring.tryPush(rng, 43) || Ring.tryPush(rng, 44)) {
+            Console.print("FAIL Ring push");
+            return 1;
+        }
+        if (!Ring.tryPop(rng, outSl) || outSl[0] != 42) {
+            Console.print("FAIL Ring pop");
+            return 1;
+        }
+        deconstruct(outArr);
+
+        LinkedList<i32> ll = LinkedList(4);
+        LinkedList.pushBack(ll, 100);
+        LinkedList.pushFront(ll, 50);
+        if (LinkedList.popFront(ll) != 50 || LinkedList.popBack(ll) != 100) {
+            Console.print("FAIL LinkedList");
+            return 1;
+        }
+
+        HashMap<u64, u32> hm = HashMap(4);
+        HashMap.put(hm, 10, 100);
+        HashMap.put(hm, 20, 200);
+        if (HashMap.getOr(hm, 10, 0) != 100 || !HashMap.remove(hm, 10) || HashMap.contains(hm, 10)) {
+            Console.print("FAIL HashMap");
+            return 1;
+        }
+
+        HashSet<u64> hs = HashSet(4);
+        (discard) HashSet.addHashed(hs, Hash.mix64(7), 7);
+        if (!HashSet.containsHashed(hs, Hash.mix64(7), 7)) {
+            Console.print("FAIL HashSet");
+            return 1;
+        }
+
+        SymbolTable sym = SymbolTable(8);
+        i32 idA = SymbolTable.intern(sym, "alpha");
+        i32 idB = SymbolTable.intern(sym, "beta");
+        i32 idA2 = SymbolTable.intern(sym, "alpha");
+        if (idA != idA2 || idA == idB || SymbolTable.lookup(sym, "beta") != idB) {
+            Console.print("FAIL SymbolTable");
+            return 1;
+        }
+
+        if (Math.roundi(2.7) != 3 || Math.roundl(-2.7) != -3) {
+            Console.print("FAIL Math round");
+            return 1;
+        }
+
+        Console.print("ALL vex.re TESTS PASSED");
+        return 0;
+    }
+}

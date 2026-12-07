@@ -1,0 +1,8 @@
+#package vex.demo
+
+final class ImplicitCast {
+    fn run() {
+        f64 x = 3.5;
+        i32 y = x;
+    }
+}

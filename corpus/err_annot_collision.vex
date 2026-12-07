@@ -1,0 +1,10 @@
+#package vex.demo
+
+#import vex.demo.AnnotA
+#import vex.demo.AnnotB
+
+final class AnnotCollision {
+    #tag()
+    fn run() {
+    }
+}

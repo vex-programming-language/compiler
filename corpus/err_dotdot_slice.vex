@@ -1,0 +1,9 @@
+#package vex.demo
+
+final class DotDotSliceErr {
+    fn run() {
+        i32[] a = i32[4];
+        i32[] b = a[0..2];
+        deconstruct(a);
+    }
+}

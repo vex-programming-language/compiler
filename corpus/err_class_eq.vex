@@ -1,0 +1,13 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+class ErrClassEq {
+    fn bad() {
+        Counter a = Counter(1);
+        Counter b = Counter(1);
+        if (a == b) {
+            Console.print("bad");
+        }
+    }
+}

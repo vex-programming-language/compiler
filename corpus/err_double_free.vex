@@ -1,0 +1,11 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+class ErrDoubleFree {
+    fn bad() {
+        Counter c = Counter(10);
+        deconstruct(c);
+        deconstruct(c);
+    }
+}

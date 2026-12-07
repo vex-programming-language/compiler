@@ -1,0 +1,12 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+final class AliasUaf {
+    fn run() {
+        Counter a = Counter(1);
+        Counter b = a;
+        deconstruct(a);
+        u32 v = Counter.current(b);
+    }
+}

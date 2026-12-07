@@ -1,0 +1,7 @@
+#package vex.demo
+
+class ErrDunder {
+    fn bad() {
+        u32 __secret = 1;
+    }
+}

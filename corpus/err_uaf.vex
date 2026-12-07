@@ -1,0 +1,11 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+class ErrUaf {
+    fn bad() {
+        Counter c = Counter(10);
+        deconstruct(c);
+        Console.print("should fail: ", Counter.current(c));
+    }
+}

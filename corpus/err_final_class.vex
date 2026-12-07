@@ -1,0 +1,8 @@
+#package vex.demo
+
+#import vex.demo.VexFeatures
+
+class ErrFinalClass : VexFeatures {
+    fn bad() {
+    }
+}

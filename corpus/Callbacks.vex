@@ -1,0 +1,27 @@
+#package vex.demo
+
+#import vex.demo.Math
+
+class Callbacks {
+    struct {
+        fn() onDone,
+        fn(...) anyCallback,
+        f32 fn(f32, f32, f32) clampFn
+    }
+
+    construct() {
+        self.onDone = Callbacks::defaultDone;
+        self.anyCallback = Math::sinf;
+        self.clampFn = Math::clamp;
+    }
+
+    fn run(self) {
+        self.onDone();
+        f32 v = self.clampFn(42.0, 0.0, 10.0);
+        Console.print("Callbacks.clampFn(42, 0, 10) = ", v);
+    }
+
+    fn defaultDone() {
+        Console.print("Callbacks.defaultDone() invoked!");
+    }
+}

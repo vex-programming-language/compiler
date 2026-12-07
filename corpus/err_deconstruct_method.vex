@@ -1,0 +1,15 @@
+#package vex.demo
+
+class DeconMethod {
+    struct {
+        u32 x
+    }
+
+    construct() {
+        self.x = 1;
+    }
+
+    deconstruct(self) {
+        self.x = 0;
+    }
+}

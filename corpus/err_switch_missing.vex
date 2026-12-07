@@ -1,0 +1,17 @@
+#package vex.demo
+
+class ErrSwitchMissing {
+    enum Color = { red, green, blue };
+
+    fn bad() {
+        Color c = Color.red;
+        switch (c) {
+            case Color.red: {
+                Console.print("r");
+            }
+            case Color.green: {
+                Console.print("g");
+            }
+        }
+    }
+}

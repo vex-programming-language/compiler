@@ -1,0 +1,37 @@
+#package vex.demo
+
+#import vex.demo.Math
+#import vex.demo.Counter
+#import vex.demo.FancyCounter
+#import vex.demo.Annotations
+#import vex.demo.Callbacks
+#import vex.demo.VexFeatures
+#import vex.demo.VexV1Suite
+
+class Main {
+    fn main() {
+        Console.print("hello", " ", "world");
+
+        f32 s = Math.sinf(0.0);
+        f32 clamped = Math.clamp(12.5, 0.0, 10.0);
+        Console.print("sinf(0) = ", s, ", clamp(12.5, 0, 10) = ", clamped);
+
+        Counter c = Counter(10);
+        Counter.increment(c, 5);
+        Console.print("Counter = ", Counter.current(c), " (", State.name(Counter.state(c)), ")");
+
+        FancyCounter fc = FancyCounter(2, 10);
+        FancyCounter.increment(fc, 3);
+        Console.print("FancyCounter = ", FancyCounter.current(fc), " (mult=", FancyCounter.multiplier(fc), ")");
+
+        Callbacks cb = Callbacks();
+        Callbacks.run(cb);
+
+        VexFeatures.runAll();
+        VexV1Suite.run();
+
+        deconstruct(c);
+        deconstruct(fc);
+        Console.print("Clean exit, total Counter instances created = ", Counter.totalCreated());
+    }
+}

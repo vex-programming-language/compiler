@@ -1,0 +1,7 @@
+#package vex.demo
+
+class ErrBreakOutside {
+    fn bad() {
+        break;
+    }
+}

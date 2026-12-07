@@ -1,0 +1,9 @@
+#package vex.demo
+
+class Annotations {
+    annotation {
+        stuff(string params),
+        another(),
+        anot(u32 x, u32 y, u32 z)
+    }
+}

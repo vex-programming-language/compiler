@@ -1,0 +1,7 @@
+#package vex.demo
+
+final class PrefixSliceErr {
+    fn run() {
+        []i32 buf;
+    }
+}

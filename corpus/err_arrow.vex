@@ -1,0 +1,8 @@
+#package vex.demo
+
+class ErrArrow {
+    fn bad() {
+        u32 x = 0;
+        x -> y;
+    }
+}

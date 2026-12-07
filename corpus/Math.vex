@@ -1,0 +1,18 @@
+#package vex.demo
+
+class Math {
+    extern "math.h" {
+        f32 sinf(...);
+        f32 cosf(...);
+    }
+
+    f32 clamp(f32 v, f32 lo, f32 hi) {
+        if (v < lo) {
+            return lo;
+        }
+        if (v > hi) {
+            return hi;
+        }
+        return v;
+    }
+}

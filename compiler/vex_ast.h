@@ -1,0 +1,427 @@
+#ifndef VEX_AST_H
+#define VEX_AST_H
+
+#include "vex_lex.h"
+
+typedef struct VexExpr VexExpr;
+typedef struct VexStmt VexStmt;
+typedef struct VexParam VexParam;
+
+/**
+ * Attached annotation use (e.g. #hotcode, #notnull, #ClassName.annot(...)).
+ * @field owner optional qualifying class name
+ * @field name  annotation name
+ * @field line  1-based source line
+ */
+typedef struct VexAnnotUse {
+    VexStr owner;
+    VexStr name;
+    u32    line;
+} VexAnnotUse;
+
+/**
+ * Expression node kinds in the vex lang AST.
+ */
+typedef enum VexExprKind {
+    VEX_EXPR_INT = 0,
+    VEX_EXPR_FLOAT,
+    VEX_EXPR_STRING,
+    VEX_EXPR_CHAR,
+    VEX_EXPR_BOOL,
+    VEX_EXPR_NULL,
+    VEX_EXPR_EMPTY_BLOCK,
+    VEX_EXPR_SELF,
+    VEX_EXPR_IDENT,
+    VEX_EXPR_MEMBER,
+    VEX_EXPR_INDEX,
+    VEX_EXPR_SLICE,
+    VEX_EXPR_FN_REF,
+    VEX_EXPR_CALL,
+    VEX_EXPR_CAST,
+    VEX_EXPR_UNARY,
+    VEX_EXPR_POSTFIX,
+    VEX_EXPR_BINARY,
+    VEX_EXPR_TERNARY,
+    VEX_EXPR_SIZEOF,
+    VEX_EXPR_LAMBDA
+} VexExprKind;
+
+/**
+ * AST expression node.
+ */
+struct VexExpr {
+    VexExprKind kind;
+    u32         line;
+    u32         col;
+    union {
+        VexStr lit;
+        bool   boolVal;
+        struct {
+            VexExpr *object;
+            VexStr   field;
+        } member;
+        struct {
+            VexExpr *object;
+            VexExpr *index;
+        } index;
+        struct {
+            VexExpr *object;
+            VexExpr *start;
+            VexExpr *end;
+        } slice;
+        struct {
+            VexStr owner;
+            VexStr target;
+        } fnRef;
+        struct {
+            VexExpr  *callee;
+            VexStr   *genericArgs;
+            bytes     genericArgCount;
+            VexExpr **args;
+            bytes     argCount;
+            bool      isConstructDelegate;
+        } call;
+        struct {
+            VexStr   typeName;
+            bool     isSlice;
+            bool     isAtomicCast;
+            bool     isDiscard;
+            VexExpr *operand;
+        } cast;
+        struct {
+            VexTokenKind op;
+            VexExpr     *operand;
+        } unary;
+        struct {
+            VexTokenKind op;
+            VexExpr     *operand;
+        } postfix;
+        struct {
+            VexTokenKind op;
+            VexExpr     *left;
+            VexExpr     *right;
+        } binary;
+        struct {
+            VexExpr *cond;
+            VexExpr *thenExpr;
+            VexExpr *elseExpr;
+        } ternary;
+        struct {
+            VexStr typeName;
+            bool   isAlign;
+        } sizeQuery;
+        struct {
+            u32       lambdaId;
+            VexParam *params;
+            bytes     paramCount;
+            VexStmt **body;
+            bytes     bodyCount;
+        } lambda;
+    } as;
+};
+
+/**
+ * Single variable initializer inside a C-style for-loop header.
+ */
+typedef struct VexForInitVar {
+    VexStr   typeName;
+    bool     isSlice;
+    VexStr   varName;
+    VexExpr *init;
+} VexForInitVar;
+
+/**
+ * Single case arm inside a switch statement.
+ */
+typedef struct VexSwitchCase {
+    VexExpr  *value;
+    bool      isDefault;
+    VexStmt **body;
+    bytes     bodyCount;
+    u32       line;
+} VexSwitchCase;
+
+/**
+ * Statement node kinds in the vex lang AST.
+ */
+typedef enum VexStmtKind {
+    VEX_STMT_VAR_DECL = 0,
+    VEX_STMT_ASSIGN,
+    VEX_STMT_RETURN,
+    VEX_STMT_IF,
+    VEX_STMT_WHILE,
+    VEX_STMT_DO_WHILE,
+    VEX_STMT_FOR_C,
+    VEX_STMT_FOR_IN,
+    VEX_STMT_SWITCH,
+    VEX_STMT_BREAK,
+    VEX_STMT_CONTINUE,
+    VEX_STMT_ASM,
+    VEX_STMT_DECONSTRUCT,
+    VEX_STMT_PUSH_CONTEXT,
+    VEX_STMT_EXPR,
+    VEX_STMT_BLOCK
+} VexStmtKind;
+
+/**
+ * AST statement node.
+ */
+struct VexStmt {
+    VexStmtKind kind;
+    u32         line;
+    u32         col;
+    union {
+        struct {
+            VexStr   typeName;
+            VexStr  *genericArgs;
+            bytes    genericArgCount;
+            VexStr   varName;
+            VexStr   arrayLen;
+            bool     isSlice;
+            bool     isFinal;
+            bool     isAtomic;
+            VexExpr *init;
+        } varDecl;
+        struct {
+            VexExpr     *target;
+            VexTokenKind op;
+            VexExpr     *value;
+        } assign;
+        struct {
+            VexExpr *value;
+        } ret;
+        struct {
+            VexExpr  *cond;
+            VexStmt **thenStmts;
+            bytes     thenCount;
+            VexStmt **elseStmts;
+            bytes     elseCount;
+        } ifStmt;
+        struct {
+            VexExpr  *cond;
+            VexStmt **body;
+            bytes     bodyCount;
+        } whileStmt;
+        struct {
+            VexForInitVar *inits;
+            bytes          initCount;
+            VexExpr       *cond;
+            VexExpr       *step;
+            VexStmt      **body;
+            bytes          bodyCount;
+        } forC;
+        struct {
+            VexStr    typeName;
+            bool      isSlice;
+            VexStr    varName;
+            VexExpr  *iterable;
+            VexStmt **body;
+            bytes     bodyCount;
+        } forIn;
+        struct {
+            VexExpr       *expr;
+            VexSwitchCase *cases;
+            bytes          caseCount;
+        } switchStmt;
+        struct {
+            VexStr rawBody;
+        } asmStmt;
+        struct {
+            VexExpr *target;
+        } decon;
+        struct {
+            VexExpr  *arenaExpr;
+            VexStmt **body;
+            bytes     bodyCount;
+        } pushCtx;
+        struct {
+            VexExpr *expr;
+        } exprStmt;
+        struct {
+            VexStmt **stmts;
+            bytes     count;
+        } block;
+    } as;
+};
+
+/**
+ * Function or annotation parameter entry.
+ */
+struct VexParam {
+    VexStr       typeName;
+    VexStr      *genericArgs;
+    bytes        genericArgCount;
+    VexStr       name;
+    VexStr       arrayLen;
+    bool         isSlice;
+    bool         isSelf;
+    bool         isFinal;
+    bool         isAtomic;
+    bool         isVariadic;
+    bool         isFnParam;
+    bool         isNotNull;
+    VexStr       fnReturnType;
+    VexStr      *fnParamTypes;
+    bytes        fnParamCount;
+    VexAnnotUse *annots;
+    bytes        annotCount;
+    u32          line;
+};
+
+/**
+ * Instance field inside a class struct block (including function-typed fields).
+ */
+typedef struct VexField {
+    VexStr       typeName;
+    VexStr      *genericArgs;
+    bytes        genericArgCount;
+    VexStr       name;
+    VexStr       arrayLen;
+    bool         isSlice;
+    bool         isPublic;
+    bool         isFinal;
+    bool         isAtomic;
+    bool         isFnField;
+    bool         fnVariadic;
+    bool         isNotNull;
+    VexStr       fnReturnType;
+    VexStr      *fnParamTypes;
+    bytes        fnParamCount;
+    VexAnnotUse *annots;
+    bytes        annotCount;
+    u32          line;
+} VexField;
+
+/**
+ * Enum declaration with symbolic tag variants.
+ */
+typedef struct VexEnumDecl {
+    VexStr   name;
+    VexStr  *variants;
+    i64     *variantValues;
+    bool    *hasVariantValue;
+    bytes    variantCount;
+    u32      line;
+} VexEnumDecl;
+
+/**
+ * Annotation declaration inside an annotation { ... } block.
+ */
+typedef struct VexAnnotationItem {
+    VexStr    name;
+    VexParam *params;
+    bytes     paramCount;
+    u32       line;
+} VexAnnotationItem;
+
+/**
+ * Module-internal variable declared inside class outside struct {}.
+ */
+typedef struct VexModuleVar {
+    VexStr   typeName;
+    VexStr  *genericArgs;
+    bytes    genericArgCount;
+    VexStr   name;
+    VexStr   arrayLen;
+    bool     isSlice;
+    bool     isFinal;
+    bool     isAtomic;
+    VexExpr *init;
+    u32      line;
+} VexModuleVar;
+
+/**
+ * Single extern function entry inside an extern "header.h" { ... } block.
+ */
+typedef struct VexExternFn {
+    VexStr returnType;
+    bool   returnIsSlice;
+    VexStr name;
+    bool   hasParams;
+    u32    line;
+} VexExternFn;
+
+/**
+ * Extern C header block inside a class.
+ */
+typedef struct VexExternBlock {
+    VexStr       header;
+    VexExternFn *fns;
+    bytes        fnCount;
+    u32          line;
+} VexExternBlock;
+
+/**
+ * Class method, static function, or constructor.
+ */
+typedef struct VexMethod {
+    VexStr       returnType;
+    VexStr      *returnGenericArgs;
+    bytes        returnGenericArgCount;
+    bool         returnIsSlice;
+    VexStr       name;
+    bool         isConstruct;
+    bool         isDeconstruct;
+    bool         isPrivate;
+    bool         isFinal;
+    bool         isOverride;
+    bool         isNative;
+    bool         isIntrinsic;
+    bool         isHotcode;
+    bool         isNotNull;
+    bool         hasSelf;
+    bool         isVariadic;
+    VexParam    *params;
+    bytes        paramCount;
+    VexStmt    **body;
+    bytes        bodyCount;
+    VexAnnotUse *annots;
+    bytes        annotCount;
+    u32          line;
+} VexMethod;
+
+/**
+ * Top-level #import entry.
+ */
+typedef struct VexImport {
+    VexStr path;
+    VexStr className;
+    u32    line;
+} VexImport;
+
+/**
+ * Root AST for one .vex translation unit (one class per file).
+ */
+typedef struct VexFile {
+    string             filename;
+    string             source;
+    VexStr             packageName;
+    VexImport         *imports;
+    bytes              importCount;
+    VexAnnotUse       *annots;
+    bytes              annotCount;
+
+    VexStr             className;
+    VexStr             parentName;
+    bool               isFinal;
+    bool               isHotcode;
+    bool               hasStruct;
+    bool               inheritsStruct;
+    VexStr            *genericParams;
+    bytes              genericParamCount;
+
+    VexModuleVar      *modVars;
+    bytes              modVarCount;
+    VexEnumDecl       *enums;
+    bytes              enumCount;
+    VexAnnotationItem *annotations;
+    bytes              annotationCount;
+    VexExternBlock    *externs;
+    bytes              externCount;
+    VexField          *fields;
+    bytes              fieldCount;
+    VexMethod         *methods;
+    bytes              methodCount;
+} VexFile;
+
+#endif

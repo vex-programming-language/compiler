@@ -1,0 +1,8 @@
+# Mark .vex source files as UTF-8 LF text with Java-style git diff hunk headers
+# and declare Vex for GitHub Linguist / Forgejo / Gitea.
+#
+# Note: GitHub's repository language bar ignores unregistered linguist-language
+# values until Vex is added to github-linguist/linguist (lib/linguist/languages.yml).
+# For temporary GitHub syntax highlighting before upstream registration, switch
+# `linguist-language=Vex` below to `linguist-language=Java` or `linguist-language=C`.
+*.vex text eol=lf diff=java linguist-detectable=true linguist-language=Vex

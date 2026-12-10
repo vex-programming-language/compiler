@@ -1,0 +1,9 @@
+#package vex.demo
+
+#import vex.demo.InheritCycleB
+
+abstract class InheritCycleA : InheritCycleB {
+    struct {
+        u32 a
+    }
+}

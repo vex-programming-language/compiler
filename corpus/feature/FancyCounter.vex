@@ -1,0 +1,31 @@
+#package vex.demo
+
+#import vex.demo.Counter
+#import vex.demo.BaseCounter
+
+class FancyCounter : BaseCounter {
+    struct {
+        u32 multiplier
+    }
+
+    construct(u32 start, u32 mult) {
+        self.value = start;
+        self.state = State.idle;
+        self.multiplier = mult;
+    }
+
+    #override
+    fn close(self) {
+        self.state = State.done;
+    }
+
+    #override
+    fn increment(self, u32 delta) {
+        self.value = self.value + (delta * self.multiplier);
+        self.state = State.active;
+    }
+
+    u32 multiplier(self) {
+        return self.multiplier;
+    }
+}

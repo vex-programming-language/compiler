@@ -1,0 +1,8 @@
+class ErrFinalModvar {
+    #final i32 LIMIT = 10;
+
+    i32 main() {
+        LIMIT = 20;
+        return LIMIT;
+    }
+}

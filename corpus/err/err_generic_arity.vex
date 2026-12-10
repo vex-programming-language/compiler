@@ -1,0 +1,9 @@
+#import GenericSingleBox
+
+class ErrGenericArity {
+    i32 main() {
+        GenericSingleBox<i32, i64> b = GenericSingleBox<i32, i64>(1);
+        deconstruct(b);
+        return 0;
+    }
+}

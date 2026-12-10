@@ -1,0 +1,8 @@
+class ErrForInBadIterable {
+    i32 main(string... args) {
+        for (u32 x : 123) {
+            return 1;
+        }
+        return 0;
+    }
+}

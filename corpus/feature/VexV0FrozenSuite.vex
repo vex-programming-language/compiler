@@ -1,0 +1,176 @@
+#package vex.demo
+
+#import core.lang.Console
+#import core.lang.Object
+#import core.lang.System
+#import core.lang.Point
+#import core.lang.UTF8
+#import core.lang.String
+#import core.lang.Vec
+#import core.lang.Mat
+#import core.io.File
+#import core.structures.ArrayList
+#import core.concurrent.Thread
+#import core.security.DarkVault
+#import core.security.SecureThread
+#import core.terminal.Terminal
+#import core.graphics.GraphicsBackend
+
+/**
+ * Verifies the locked 23-keyword v0 vex lang surface:
+ * - Numeric '_' separators (decimal, hex, binary, float)
+ * - Prefix ++i / --i (normal and atomic)
+ * - Implicit cached acquire reads on atomic variables
+ * - (fn) return-value discard
+ * - Object.size(T)
+ * - #final annotation + auto-inferred finality
+ * - Enum class static constants + exhaustive switch
+ * - Annotation #pragma(string... comment) declaration
+ * - Unified 4-form for (cond) + exit-required for (;;)
+ * - Consolidated core.security, core.terminal, and core.graphics packages
+ */
+class VexV0FrozenSuite {
+    Annotation #pragma(string... comment);
+
+    enum RED;
+    enum GREEN;
+    enum BLUE;
+
+    i32 sideEffect(i32 x) {
+        return x + 1;
+    }
+
+    i32 main(string... args) {
+        i64 million = 1_000_000;
+        u32 hexMask = 0xFF_FF;
+        u32 binBits = 0b1010_0101;
+        f64 piApprox = 3.14_159;
+
+        #final i32 locked = 10;
+        i32 n = 0;
+        for (n < 5) {
+            ++n;
+        }
+        i32 dec = --n;
+
+        atomic u64 counter = (atomic) 10;
+        u64 pre = ++counter;
+        u64 post = counter++;
+        u64 snap = counter;
+        u64 doubled = counter + counter;
+
+        (fn) sideEffect(locked);
+
+        bytes u64Bytes = Object.size(u64);
+        bytes ptBytes = Object.size(Point);
+
+        i32 loopOut = 0;
+        for (;;) {
+            ++loopOut;
+            if (loopOut >= 3) {
+                break;
+            }
+        }
+
+        enum colorVal = VexV0FrozenSuite.GREEN;
+        i32 colorScore = 0;
+        switch (colorVal) {
+            case VexV0FrozenSuite.RED: { colorScore = 10; }
+            case VexV0FrozenSuite.GREEN: { colorScore = 20; }
+            case VexV0FrozenSuite.BLUE: { colorScore = 30; }
+            default: { colorScore = 0; }
+        }
+
+        SecureThread st = SecureThread(SecureThread.CAP_SECRET_READ | SecureThread.CAP_CRYPTO);
+        bool capOk = SecureThread.hasCapability(st, SecureThread.CAP_CRYPTO);
+        DarkVault vault = SecureThread.vault(st);
+        u8[] secret = DarkVault.allocSecret(vault, 16);
+        secret[0] = 0xAB;
+        DarkVault.scrub(secret);
+        bool scrubOk = secret[0] == 0;
+        deconstruct(st);
+
+        Terminal term = Terminal(120, 40);
+        Terminal.resize(term, 140, 50);
+        deconstruct(term);
+
+        GraphicsBackend gfx = GraphicsBackend(GraphicsBackend.METAL, 1920, 1080);
+        string apiName = GraphicsBackend.backendName(GraphicsBackend.METAL);
+        deconstruct(gfx);
+
+        utf8[] ubuf = UTF8.fromString("vex");
+        UTF8.reverse(ubuf);
+        string revStr = String(ubuf);
+        string subStr = String.sub("vexlang", 0, 3);
+        bytes cpCount = UTF8.codePointCount("a\xc3\xa9z");
+        deconstruct(ubuf);
+
+        vec2f v2a = vec2f(3.0, 4.0);
+        f32 v2len = Vec.length(v2a);
+        f32 v2dot = Vec.dot(v2a, vec2f(1.0, 0.0));
+        vec3f vx = vec3f(1.0, 0.0, 0.0);
+        vec3f vy = vec3f(0.0, 1.0, 0.0);
+        vec3f vz = Vec.cross(vx, vy);
+        f32 vdot = Vec.dot(vz, vec3f(0.0, 0.0, 1.0));
+        vec3f vnorm = Vec.normalize(vec3f(0.0, 5.0, 0.0));
+        mat4f mt = Mat.translate(10.0, 20.0, 30.0);
+        mat4f ms = Mat.scale(2.0, 2.0, 2.0);
+        mat4f mts = Mat.mul(mt, ms);
+        vec4f mp = Mat.mul(mts, vec4f(1.0, 2.0, 3.0, 1.0));
+
+        utf8[] fsep = File.separator;
+        utf8[] psep = File.pathSeparator;
+        string lsep = System.lineSeparator;
+        string osn = System.osName();
+        string archn = System.arch();
+        u32 cpus = System.cpuCount();
+        bytes pgsz = System.pageSize();
+        i64 mypid = System.pid();
+        i64 nowms = System.currentTimeMillis();
+        i64 nowns = System.nanoTime();
+
+        bytes u64Align = Object.align(u64);
+        u64 h1 = Object.hash("vex");
+        u64 h2 = Object.hash("vex");
+        bool eqStr = Object.equals("vex", "vex");
+        Point pt = Point(3, 4);
+        bool ptNull = Object.isNull(pt);
+        Object.requireNotNull(pt, "point must exist");
+        string ptTypeName = Object.typeName(pt);
+        deconstruct(pt);
+
+        Console.flush();
+        bool ttyFlag = Console.isTty();
+        (fn) sideEffect(ttyFlag ? 1 : 0);
+
+        ArrayList<i32> nums = ArrayList(4);
+        ArrayList.add(nums, 10);
+        ArrayList.add(nums, 20);
+        ArrayList.add(nums, 30);
+        ArrayList.add(nums, 40);
+        ArrayList.add(nums, 50);
+        i32 listPop = ArrayList.pop(nums);
+        bytes listLen = ArrayList.len(nums);
+        deconstruct(nums);
+
+        u64 tid = Thread.currentId();
+
+        if (million != 1000000 || hexMask != 65535 || binBits != 165 ||
+            piApprox < 3.14 || dec != 4 || pre != 11 || post != 11 ||
+            snap != 12 || doubled != 24 || u64Bytes != 8 || ptBytes == 0 ||
+            u64Align != 8 || h1 != h2 || !eqStr || ptNull || ptTypeName != "Point" ||
+            fsep.len != 1 || psep.len != 1 || lsep.len == 0 ||
+            osn.len == 0 || archn.len == 0 || cpus == 0 || pgsz == 0 ||
+            mypid <= 0 || nowms <= 0 || nowns <= 0 ||
+            loopOut != 3 || colorScore != 20 || !capOk || !scrubOk || apiName != "Metal" ||
+            revStr != "xev" || subStr != "vex" || cpCount != 3 ||
+            v2len < 4.99 || v2dot < 2.99 || vdot < 0.99 || vnorm.y < 0.99 ||
+            mp.x < 11.9 || mp.y < 23.9 || mp.z < 35.9 ||
+            listPop != 50 || listLen != 4 || tid == 0) {
+            Console.print("FAIL VexV0FrozenSuite");
+            return 1;
+        }
+        Console.print("PASS VexV0FrozenSuite ", million, " ", hexMask, " ", binBits, " ", snap, " ", apiName, " ", revStr);
+        return 0;
+    }
+}

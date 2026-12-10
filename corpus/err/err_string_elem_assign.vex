@@ -1,0 +1,7 @@
+class ErrStringElemAssign {
+    i32 main(string... args) {
+        string s = "abc";
+        s[0] = 'x';
+        return 0;
+    }
+}

@@ -1,0 +1,63 @@
+#import core.lang.Console
+
+/**
+ * Verifies one-liner and empty-statement control-flow forms, zero-iteration loops, and tree-shaking.
+ */
+class ForLoopForms {
+    private fn deadPrivateHelper() {
+        Console.print("deadPrivate");
+    }
+
+    fn deadPublicHelper() {
+        Console.print("deadPublic");
+    }
+
+    i32 main(string... args) {
+        u32 sum = 0;
+        for (u32 i = 0; i < 4; i++) sum += i;
+
+        u32 grid = 0;
+        for (u32 r = 0; r < 2; r++) for (u32 c = 0; c < 3; c++) grid += 1;
+
+        u32 rem = 3;
+        for (rem > 0) rem--;
+
+        u32[] arr = u32[3];
+        arr[0] = 10;
+        arr[1] = 20;
+        arr[2] = 30;
+        u32 total = 0;
+        for (u32 v : arr) total += v;
+        deconstruct(arr);
+
+        for (u32 z = 0; z < 0; z++) sum += 99;
+        for (u32 z = 0; z == 1; ) sum += 99;
+
+        u32 steps = 0;
+        for (u32 k = 0; ; k++) {
+            if (k == 5) break;
+            steps += 1;
+        }
+
+        u32 branch = 0;
+        if (sum == 6) branch = 10; else branch = 20;
+
+        u32 w = 3;
+        while (w > 0) w--;
+
+        u32 spin = 0;
+        while (spin++ < 3);
+        for (u32 j = 0; j < 3; j++);
+
+        u32 tag = 1;
+        u32 sw = 0;
+        switch (tag) {
+            case 1: sw = 10;
+            case 2: ;
+            default: sw = 30;
+        }
+
+        Console.print("PASS ForLoopForms sum=", sum, " grid=", grid, " rem=", rem, " total=", total, " steps=", steps, " branch=", branch, " spin=", spin, " sw=", sw);
+        return 0;
+    }
+}

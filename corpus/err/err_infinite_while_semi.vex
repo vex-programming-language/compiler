@@ -1,0 +1,7 @@
+#package vex.err
+
+class ErrInfiniteWhileSemi {
+    fn main() {
+        while (true);
+    }
+}

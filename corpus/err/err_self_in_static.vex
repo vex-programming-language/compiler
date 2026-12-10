@@ -1,0 +1,9 @@
+class ErrSelfInStatic {
+    struct {
+        i32 x
+    }
+
+    i32 bad() {
+        return self.x;
+    }
+}

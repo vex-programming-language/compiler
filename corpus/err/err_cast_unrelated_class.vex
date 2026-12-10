@@ -1,0 +1,18 @@
+#import CastTargetBox
+
+class ErrCastUnrelatedClass {
+    struct {
+        i32 y;
+    }
+
+    construct(i32 v) {
+        self.y = v;
+    }
+
+    i32 main() {
+        ErrCastUnrelatedClass a = ErrCastUnrelatedClass(1);
+        CastTargetBox b = (CastTargetBox) a;
+        deconstruct(a);
+        return b != null ? 1 : 0;
+    }
+}

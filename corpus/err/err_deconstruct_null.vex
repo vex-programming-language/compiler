@@ -1,0 +1,15 @@
+class ErrDeconstructNull {
+    struct {
+        i32 x;
+    }
+
+    construct(i32 v) {
+        self.x = v;
+    }
+
+    i32 main() {
+        ErrDeconstructNull o = null;
+        deconstruct(o);
+        return 0;
+    }
+}

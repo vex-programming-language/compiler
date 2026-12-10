@@ -1,0 +1,14 @@
+class ErrSelfFieldDoubleFree {
+    struct {
+        u32[] buf;
+    }
+
+    construct() {
+        self.buf = u32[4];
+    }
+
+    fn cleanup(self) {
+        deconstruct(self.buf);
+        deconstruct(self.buf);
+    }
+}

@@ -1,0 +1,10 @@
+#import core.structures.List
+#import core.structures.ArrayList
+
+class ErrAbstractAnyInfer {
+    i32 main() {
+        List<any> t = ArrayList();
+        deconstruct(t);
+        return 0;
+    }
+}

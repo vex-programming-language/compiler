@@ -1,0 +1,58 @@
+#package vex.demo
+
+class Counter {
+    u32 globalCreated = 0;
+
+    class State {
+        enum idle;
+        enum active;
+        enum done;
+    }
+
+    struct {
+        u32 value,
+        State state,
+        u8 internalTag
+    }
+
+    construct(u32 start) {
+        self.value = start;
+        self.state = State.idle;
+        self.internalTag = 1;
+        globalCreated = globalCreated + 1;
+    }
+
+    construct() {
+        construct(0);
+    }
+
+    fn close(self) {
+        self.state = State.done;
+        resetTag(self);
+    }
+
+    fn increment(self, u32 delta) {
+        self.value = self.value + delta;
+        self.state = State.active;
+    }
+
+    u32 current(self) {
+        return self.value;
+    }
+
+    u32 value(self) {
+        return self.value;
+    }
+
+    State state(self) {
+        return self.state;
+    }
+
+    u32 totalCreated() {
+        return globalCreated;
+    }
+
+    private fn resetTag(self) {
+        self.internalTag = 0;
+    }
+}

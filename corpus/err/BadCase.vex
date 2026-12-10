@@ -1,0 +1,7 @@
+#package vex.demo
+
+class badCase {
+    fn bad() {
+        u32 marker = 1;
+    }
+}

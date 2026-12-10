@@ -1,0 +1,7 @@
+#package vex.BadCase
+
+class PkgCase {
+    fn run() {
+        u32 marker = 1;
+    }
+}

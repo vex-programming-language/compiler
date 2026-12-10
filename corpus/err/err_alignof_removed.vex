@@ -1,0 +1,7 @@
+#package vex.demo
+
+class AlignofRemovedErr {
+    bytes run() {
+        return alignof(u64);
+    }
+}

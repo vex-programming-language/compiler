@@ -1,0 +1,10 @@
+#package vex.err
+
+class ErrInfiniteEmpty {
+    fn main() {
+        for (;;) {
+            i32 x = 1;
+            x = x + 1;
+        }
+    }
+}

@@ -1,0 +1,9 @@
+#package vex.demo
+
+#import vex.demo.PrivateSecret
+
+class PrivateImportTest {
+    i32 run() {
+        return 1;
+    }
+}

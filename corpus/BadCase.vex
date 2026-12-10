@@ -1,6 +1,0 @@
-#package vex.demo
-
-class badCase {
-    fn bad() {
-    }
-}

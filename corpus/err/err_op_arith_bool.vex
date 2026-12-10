@@ -1,0 +1,8 @@
+class ErrOpArithBool {
+    i32 main() {
+        bool a = true;
+        bool b = false;
+        bool c = a + b;
+        return c ? 1 : 0;
+    }
+}

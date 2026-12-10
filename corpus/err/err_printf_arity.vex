@@ -1,0 +1,9 @@
+#package vex.err
+
+#import core.lang.Console
+
+class ErrPrintfArity {
+    fn main() {
+        Console.printf("%d %s", 1);
+    }
+}

@@ -1,0 +1,6 @@
+#primitive
+abstract class ErrPrimitiveAbstract {
+    struct {
+        u32 v;
+    }
+}

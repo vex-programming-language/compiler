@@ -1,0 +1,6 @@
+class ErrDupField {
+    struct {
+        i32 val,
+        i32 val
+    }
+}

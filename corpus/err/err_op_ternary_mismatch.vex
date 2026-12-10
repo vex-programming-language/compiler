@@ -1,0 +1,7 @@
+class ErrOpTernaryMismatch {
+    i32 main() {
+        bool cond = true;
+        i32 x = cond ? 1 : "no";
+        return x;
+    }
+}

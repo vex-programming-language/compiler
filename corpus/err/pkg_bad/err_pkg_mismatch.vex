@@ -1,0 +1,7 @@
+#package vex.wrong
+
+class BadPkg {
+    fn run() {
+        u32 marker = 1;
+    }
+}

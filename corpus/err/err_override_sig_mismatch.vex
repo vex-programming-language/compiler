@@ -1,0 +1,15 @@
+#import OverrideParentBase
+
+class ErrOverrideSigMismatch : OverrideParentBase {
+    struct {
+        i32 k;
+    }
+
+    construct(i32 v) {
+        self.k = v;
+    }
+
+    #override i64 compute(self, i32 x) {
+        return (i64) (self.k + x);
+    }
+}

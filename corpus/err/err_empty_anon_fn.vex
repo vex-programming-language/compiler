@@ -1,0 +1,7 @@
+class ErrEmptyAnonFn {
+    i32 main(string... args) {
+        fn() noop = {};
+        noop();
+        return 0;
+    }
+}

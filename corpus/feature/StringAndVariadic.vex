@@ -1,0 +1,49 @@
+#package vex.demo
+
+#import core.lang.Console
+#import core.lang.String
+
+/**
+ * Verifies general T... variadic parameters, core.lang.String utilities,
+ * Console.printf, and Console.arguments.
+ */
+class StringAndVariadic {
+    i32 sumAll(i32... nums) {
+        i32 total = 0;
+        for (bytes i = 0; i < nums.len; i++) {
+            total = total + nums[i];
+        }
+        return total;
+    }
+
+    i32 main(string... args) {
+        string[] cli = Console.arguments(args);
+        string[] packed = Console.arguments("difference", "-x", "whatever");
+        if (cli.len == 0 || packed.len != 3 || packed[1] != "-x") {
+            Console.print("FAIL Console.arguments");
+            return 1;
+        }
+
+        string cat = String.concatenate("vex", "-", "lang", "!", "1.1");
+        string joined = String.join(", ", "alpha", "beta", "gamma");
+        string[] parts = String.split("a:b:c", ':');
+        string trimmed = String.trim("  hello world \t\n");
+        string up = String.toUpper("vex");
+        string lo = String.toLower("VEX");
+        string rep = String.repeat("ab", 3);
+        i32 total = StringAndVariadic.sumAll(10, 20, 30, 40);
+
+        if (cat != "vex-lang!1.1" || joined != "alpha, beta, gamma" ||
+            parts.len != 3 || parts[0] != "a" || parts[2] != "c" ||
+            trimmed != "hello world" || up != "VEX" || lo != "vex" || rep != "ababab" ||
+            !String.startsWith(cat, "vex") || !String.endsWith(cat, "1.1") ||
+            !String.contains(joined, "beta") || !String.equalsIgnoreCase("VeX", "vex") ||
+            total != 100) {
+            Console.print("FAIL StringAndVariadic");
+            return 1;
+        }
+        deconstruct(parts);
+        Console.printf("PASS StringAndVariadic sum=%d joined=%s\n", total, joined);
+        return 0;
+    }
+}

@@ -1,0 +1,14 @@
+class ErrGetterMutates {
+    struct {
+        i32 val;
+    }
+
+    construct(i32 v) {
+        self.val = v;
+    }
+
+    #getter i32 value(self) {
+        self.val = self.val + 1;
+        return self.val;
+    }
+}

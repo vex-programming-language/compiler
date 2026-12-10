@@ -1,0 +1,8 @@
+class ErrEnumDupVariant {
+    enum ALPHA;
+    enum ALPHA;
+
+    i32 main() {
+        return 0;
+    }
+}

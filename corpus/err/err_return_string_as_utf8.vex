@@ -1,0 +1,7 @@
+#package vex.demo
+
+class ErrReturnStringAsUtf8 {
+    utf8[] bad() {
+        return "";
+    }
+}

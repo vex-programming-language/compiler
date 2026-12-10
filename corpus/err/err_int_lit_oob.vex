@@ -1,0 +1,6 @@
+class ErrIntLitOob {
+    i32 main(string... args) {
+        u8 x = 999999;
+        return 0;
+    }
+}

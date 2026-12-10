@@ -1,0 +1,51 @@
+#package vex.demo
+
+#import core.lang.Console
+#import core.structures.ArrayList
+
+/**
+ * Verifies interface {} blocks, RetType(ParamTypes...) function-type syntax,
+ * private final class entry points, and nested >> generic instantiations.
+ */
+private class InterfaceFnType {
+    struct {
+        u32(u32 value) transform
+    }
+
+    construct(u32(u32 value) fnCb) {
+        self.transform = fnCb;
+    }
+
+    u32 doubleIt(u32 v) {
+        return v * 2;
+    }
+
+    u32 apply(self, u32 x) {
+        return self.transform(x);
+    }
+
+    i32 main(string... args) {
+        InterfaceFnType runner = InterfaceFnType(InterfaceFnType::doubleIt);
+        u32 res = apply(runner, 21);
+        deconstruct(runner);
+
+        ArrayList<i32> inner = ArrayList(2);
+        ArrayList.add(inner, 7);
+        ArrayList.add(inner, 14);
+        ArrayList<ArrayList<i32>> outer = ArrayList(2);
+        ArrayList.add(outer, inner);
+        ArrayList<i32> fetched = ArrayList.get(outer, 0);
+        i32 sum = ArrayList.get(fetched, 0) + ArrayList.get(fetched, 1);
+        ArrayList.close(inner);
+        deconstruct(inner);
+        ArrayList.close(outer);
+        deconstruct(outer);
+
+        if (res != 42 || sum != 21) {
+            Console.print("FAIL InterfaceFnType res=", res, " sum=", sum);
+            return 1;
+        }
+        Console.print("PASS InterfaceFnType ", res, " ", sum);
+        return 0;
+    }
+}

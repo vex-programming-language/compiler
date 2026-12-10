@@ -1,0 +1,7 @@
+#package vex.demo
+
+class UncondRecTest {
+    i32 loopForever(i32 n) {
+        return loopForever(n + 1);
+    }
+}

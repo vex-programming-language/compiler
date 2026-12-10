@@ -1,0 +1,10 @@
+class ErrDoctorOobIndex {
+    i32 main(string... args) {
+        u32[] arr = u32[4];
+        u32 i = 4;
+        u32 x = arr[i];
+        Console.print(x);
+        deconstruct(arr);
+        return 0;
+    }
+}

@@ -1,0 +1,12 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+class NullptrErr {
+    fn run() {
+        Counter c = nullptr;
+        if (c == null) {
+            return;
+        }
+    }
+}

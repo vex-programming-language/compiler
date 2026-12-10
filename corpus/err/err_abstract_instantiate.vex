@@ -1,0 +1,10 @@
+#package vex.demo
+
+#import vex.demo.BaseCounter
+
+class AbstractInstTest {
+    i32 main(string... args) {
+        BaseCounter b = BaseCounter();
+        return 0;
+    }
+}

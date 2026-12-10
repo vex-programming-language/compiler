@@ -1,0 +1,15 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+class NotNullErr {
+    private fn take(#notnull Counter c) {
+        if (c == null) {
+            return;
+        }
+    }
+
+    fn run() {
+        take(null);
+    }
+}

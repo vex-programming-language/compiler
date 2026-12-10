@@ -1,0 +1,32 @@
+#package vex.demo
+
+#import core.lang.Console
+#import vex.demo.Counter
+
+/**
+ * Verifies fail-fast if (obj) truthiness on null vs live handles and any unboxing.
+ */
+class HandleTruthy {
+    i32 main(string... args) {
+        Counter missing = null;
+        if (missing) {
+            Console.print("FAIL null truthy");
+            return 1;
+        }
+        Counter live = Counter(42);
+        if (!live) {
+            Console.print("FAIL live falsy");
+            return 1;
+        }
+        any boxed = (any) live;
+        Counter unboxed = (Counter) boxed;
+        i32 val = (i32) Counter.value(unboxed);
+        deconstruct(live);
+        if (val != 42) {
+            Console.print("FAIL unbox val=", val);
+            return 1;
+        }
+        Console.print("PASS HandleTruthy ", val);
+        return 0;
+    }
+}

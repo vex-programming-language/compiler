@@ -1,7 +1,7 @@
 #package test.re
 
 #import core.lang.Console
-#import core.math.Math
+#import core.lang.Math
 #import core.re.MemoryArena
 #import core.re.Transient
 #import core.re.TypeId
@@ -10,7 +10,7 @@
 #import core.re.Hash
 #import core.re.SpinLock
 #import core.re.Platform
-#import core.re.File
+#import core.io.File
 #import core.re.StringBuilder
 #import core.re.ByteBuffer
 #import core.re.Variable
@@ -31,7 +31,7 @@
 /**
  * Comprehensive verification suite for the native vex.re standard library.
  */
-final class Main {
+class Main {
     /**
      * Runs all vex.re unit and edge-case tests.
      *
@@ -39,25 +39,16 @@ final class Main {
      * @return 0 on full pass, non-zero on failure
      */
     i32 main(string... args) {
-        MemoryArena arena = MemoryArena();
-        push_context (arena) {
-            Array<i32> arr = Array(4);
-            for (i32 i = 0; i < 10; i++) {
-                Array.push(arr, i * 10);
-            }
-            if (Array.len(arr) != 10 || Array.get(arr, 9) != 90 || Array.pop(arr) != 90) {
-                Console.print("FAIL Array");
-                return 1;
-            }
-            Array.close(arr);
-            deconstruct(arr);
+        Array<i32> arr = Array(4);
+        for (i32 i = 0; i < 10; ++i) {
+            Array.push(arr, i * 10);
         }
-        if (MemoryArena.activeBytes(arena) != 0) {
-            Console.print("FAIL MemoryArena activeBytes=", MemoryArena.activeBytes(arena));
+        if (Array.len(arr) != 10 || Array.get(arr, 9) != 90 || Array.pop(arr) != 90) {
+            Console.print("FAIL Array");
             return 1;
         }
-        MemoryArena.reset(arena);
-        deconstruct(arena);
+        Array.close(arr);
+        deconstruct(arr);
 
         Transient.reset();
         u64 tid = TypeId.make(3, 42, false);
@@ -93,15 +84,15 @@ final class Main {
         Console.print("Platform=", Platform.name(), " page=", Platform.pageSize());
 
         string tmpPath = "/tmp/vex_re_test_file.txt";
-        File wf = File(tmpPath, OpenMode.writeTruncate);
+        File wf = File.open(tmpPath, File.OpenMode.writeTruncate);
         if (!File.isOpen(wf)) {
             Console.print("FAIL File open write");
             return 1;
         }
-        (discard) File.writeString(wf, "hello vex.re");
+        (fn) File.writeString(wf, "hello vex.re");
         deconstruct(wf);
 
-        File rf = File(tmpPath, OpenMode.readOnly);
+        File rf = File.open(tmpPath, File.OpenMode.readOnly);
         chars rbuf = chars(32);
         i64 nread = File.readInto(rf, rbuf, 32);
         deconstruct(rf);
@@ -109,7 +100,7 @@ final class Main {
             Console.print("FAIL File read n=", nread);
             return 1;
         }
-        (discard) File.remove(tmpPath);
+        (fn) File.remove(tmpPath);
 
         StringBuilder sb = StringBuilder();
         StringBuilder.append(sb, "vex:");
@@ -144,12 +135,12 @@ final class Main {
         BitPool<u64> pool = BitPool(4);
         i32 s0 = BitPool.claim(pool);
         u32 g0 = BitPool.generation(pool, s0);
-        (discard) BitPool.set(pool, s0, g0, 12345);
+        (fn) BitPool.set(pool, s0, g0, 12345);
         if (!BitPool.isAlive(pool, s0, g0) || BitPool.get(pool, s0, g0) != 12345) {
             Console.print("FAIL BitPool get");
             return 1;
         }
-        (discard) BitPool.release(pool, s0, g0);
+        (fn) BitPool.release(pool, s0, g0);
         if (BitPool.isAlive(pool, s0, g0)) {
             Console.print("FAIL BitPool stale gen");
             return 1;
@@ -240,7 +231,7 @@ final class Main {
         }
 
         HashSet<u64> hs = HashSet(4);
-        (discard) HashSet.addHashed(hs, Hash.mix64(7), 7);
+        (fn) HashSet.addHashed(hs, Hash.mix64(7), 7);
         if (!HashSet.containsHashed(hs, Hash.mix64(7), 7)) {
             Console.print("FAIL HashSet");
             return 1;

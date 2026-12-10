@@ -1,6 +1,0 @@
-#package vex.BadCase
-
-final class PkgCase {
-    fn run() {
-    }
-}

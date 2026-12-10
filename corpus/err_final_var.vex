@@ -1,8 +1,0 @@
-#package vex.demo
-
-class ErrFinalVar {
-    fn bad() {
-        final u32 x = 5;
-        x = 6;
-    }
-}

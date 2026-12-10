@@ -1,0 +1,8 @@
+#package vex.err
+
+final class ErrRemovedFinal {
+    fn main() {
+        i32 x = 1;
+        x = x + 1;
+    }
+}

@@ -1,0 +1,9 @@
+class PrivateFieldBox {
+    struct {
+        private i32 secret
+    }
+
+    construct(i32 v) {
+        self.secret = v;
+    }
+}

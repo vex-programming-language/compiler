@@ -1,0 +1,9 @@
+class GenericSingleBox<T> {
+    struct {
+        T val;
+    }
+
+    construct(T v) {
+        self.val = v;
+    }
+}

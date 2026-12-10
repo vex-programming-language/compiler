@@ -1,0 +1,7 @@
+#package vex.demo
+
+class ErrVarargsNotLast {
+    fn bad(string... items, i32 extra) {
+        Console.print(extra);
+    }
+}

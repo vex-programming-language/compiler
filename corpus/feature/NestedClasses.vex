@@ -1,0 +1,21 @@
+#package vex.demo
+
+#import core.lang.Console
+#import vex.demo.OuterBox::InnerBox::DeepBox
+
+/**
+ * Verifies multi-level nested class declarations and :: import syntax.
+ */
+private class NestedClasses {
+    i32 main(string... args) {
+        DeepBox db = DeepBox(77);
+        i32 v = DeepBox.reveal(db);
+        deconstruct(db);
+        if (v != 77) {
+            Console.print("FAIL NestedClasses v=", v);
+            return 1;
+        }
+        Console.print("PASS NestedClasses ", v);
+        return 0;
+    }
+}

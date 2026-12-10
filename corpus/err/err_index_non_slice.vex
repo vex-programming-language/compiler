@@ -1,0 +1,6 @@
+class ErrIndexNonSlice {
+    i32 main() {
+        i32 x = 42;
+        return x[0];
+    }
+}

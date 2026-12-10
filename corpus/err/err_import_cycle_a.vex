@@ -1,0 +1,9 @@
+#package vex.demo
+
+#import vex.demo.ImportCycleB
+
+class ImportCycleA {
+    i32 ping() {
+        return ImportCycleB.pong();
+    }
+}

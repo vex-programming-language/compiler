@@ -1,0 +1,13 @@
+class PrivateCtorTarget {
+    struct {
+        u32 id;
+    }
+
+    private construct(u32 id) {
+        self.id = id;
+    }
+
+    PrivateCtorTarget create(u32 id) {
+        return PrivateCtorTarget(id);
+    }
+}

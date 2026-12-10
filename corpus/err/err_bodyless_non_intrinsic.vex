@@ -1,0 +1,3 @@
+class ErrBodylessNonIntrinsic {
+    i32 bad();
+}

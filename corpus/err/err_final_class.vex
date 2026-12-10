@@ -1,0 +1,9 @@
+#package vex.demo
+
+#import vex.demo.VexFeatures
+
+class ErrFinalClass : VexFeatures {
+    fn bad() {
+        u32 marker = 1;
+    }
+}

@@ -1,0 +1,10 @@
+#import PrivateFieldBox
+
+class ErrPrivateFieldAccess {
+    i32 main() {
+        PrivateFieldBox b = PrivateFieldBox(7);
+        i32 s = b.secret;
+        deconstruct(b);
+        return s;
+    }
+}

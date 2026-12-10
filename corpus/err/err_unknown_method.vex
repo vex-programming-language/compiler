@@ -1,0 +1,11 @@
+#package vex.demo
+
+class ErrUnknownMethod {
+    fn ok() {
+        Console.print("hi");
+    }
+
+    fn bad() {
+        ErrUnknownMethod.missing();
+    }
+}

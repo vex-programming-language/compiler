@@ -1,0 +1,65 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#import core.lang.Console
+#import core.lang.String
+#import Counter
+
+/**
+ * Verifies function-typed local variables, braceless lambdas, variadic
+ * `Console::print` function references, `{}` no-op stubs, and `String.splitLine`.
+ *
+ * Memory & `#hotcode`: `String.splitLine` allocates one `string[]` slice in the
+ * active arena and is passed to `deconstruct(...)` before exit.
+ *
+ * Example:
+ * ```vex
+ * fn() greet = { Console.print("Hello World"); };
+ * greet();
+ * ```
+ */
+class FnVarAndSplitLine {
+    /**
+     * Entry point exercising function variables and `String.splitLine`.
+     *
+     * @param args command-line arguments
+     * @return 0 on success
+     */
+    i32 main(string... args) {
+        fn() x = { Console.print("Hello World"); };
+        x();
+
+        fn(string... msg) printer = Console::print;
+        printer("hello", "from", "Console::print");
+
+        u32(u32 v) inc = { return v + 1; };
+        Console.print("inc:", inc(41));
+
+        #intention("no-op stub")
+        Counter(u32 n) whatever = {};
+        Counter empty = whatever(7);
+        if (empty != null) {
+            return 1;
+        }
+
+        string[] lines = String.splitLine("first\nsecond\r\nthird");
+        Console.print("lines:", lines.len, lines[0], lines[1], lines[2]);
+        deconstruct(lines);
+        return 0;
+    }
+}

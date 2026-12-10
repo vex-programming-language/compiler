@@ -1,7 +1,0 @@
-#package vex.demo
-
-final class ShadowPrim {
-    fn run() {
-        u32 chars = 10;
-    }
-}

@@ -1,0 +1,13 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+class BranchUafTest {
+    i32 run(bool flag) {
+        Counter c = Counter(1);
+        if (flag) {
+            deconstruct(c);
+        }
+        return Counter.value(c);
+    }
+}

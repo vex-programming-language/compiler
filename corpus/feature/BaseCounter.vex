@@ -1,0 +1,23 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+/**
+ * Abstract counter base class demonstrating abstract -> final inheritance.
+ */
+abstract class BaseCounter {
+    struct {
+        u32 value,
+        State state
+    }
+
+    abstract fn increment(self, u32 delta);
+
+    fn close(self) {
+        self.state = State.done;
+    }
+
+    u32 current(self) {
+        return self.value;
+    }
+}

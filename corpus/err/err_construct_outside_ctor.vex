@@ -1,0 +1,13 @@
+class ErrConstructOutsideCtor {
+    struct {
+        i32 x
+    }
+
+    construct(i32 x) {
+        self.x = x;
+    }
+
+    fn bad(self) {
+        construct(5);
+    }
+}

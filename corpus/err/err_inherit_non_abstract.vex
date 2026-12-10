@@ -1,0 +1,9 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+class InheritConcreteTest : Counter {
+    struct {
+        u32 extra
+    }
+}

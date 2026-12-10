@@ -1,0 +1,13 @@
+class ErrAmbiguousOverload {
+    #overload i32 pick(i32 a) {
+        return a;
+    }
+
+    #overload i32 pick(i64 a) {
+        return (i32) a;
+    }
+
+    i32 main() {
+        return ErrAmbiguousOverload.pick(5);
+    }
+}

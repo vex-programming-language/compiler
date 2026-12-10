@@ -1,0 +1,38 @@
+#package vex.demo
+
+/**
+ * Multi-level nested classes: OuterBox -> InnerBox -> DeepBox.
+ */
+class OuterBox {
+    class InnerBox {
+        class DeepBox {
+            struct {
+                i32 secret
+            }
+
+            construct(i32 v) {
+                self.secret = v;
+            }
+
+            i32 reveal(self) {
+                return self.secret;
+            }
+        }
+
+        struct {
+            i32 tag
+        }
+
+        construct(i32 t) {
+            self.tag = t;
+        }
+    }
+
+    struct {
+        i32 id
+    }
+
+    construct(i32 id) {
+        self.id = id;
+    }
+}

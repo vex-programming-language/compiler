@@ -1,0 +1,6 @@
+class ErrUnsignedNeg {
+    i32 main(string... args) {
+        u32 x = -1;
+        return 0;
+    }
+}

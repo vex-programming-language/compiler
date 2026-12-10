@@ -1,0 +1,32 @@
+#package vex.demo
+
+#import core.lang.Console
+#import vex.demo.Counter
+
+/**
+ * Verifies branch-sensitive lifetime analysis: deconstruct inside an early-return
+ * branch leaves the handle alive on the fallthrough path.
+ */
+class BranchUafExit {
+    i32 runCase(bool dropEarly) {
+        Counter c = Counter(10);
+        if (dropEarly) {
+            deconstruct(c);
+            return -1;
+        }
+        i32 v = (i32) Counter.value(c);
+        deconstruct(c);
+        return v;
+    }
+
+    i32 main(string... args) {
+        i32 a = BranchUafExit.runCase(true);
+        i32 b = BranchUafExit.runCase(false);
+        if (a != -1 || b != 10) {
+            Console.print("FAIL BranchUafExit");
+            return 1;
+        }
+        Console.print("PASS BranchUafExit ", a, " ", b);
+        return 0;
+    }
+}

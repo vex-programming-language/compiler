@@ -1,0 +1,7 @@
+#package vex.demo
+
+class FixedArrErr {
+    fn run() {
+        i32[4] buf;
+    }
+}

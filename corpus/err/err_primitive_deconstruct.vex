@@ -1,0 +1,16 @@
+#primitive
+class ErrPrimitiveDeconstruct {
+    struct {
+        u32 v;
+    }
+
+    construct(u32 v) {
+        self.v = v;
+    }
+
+    i32 main(string... args) {
+        ErrPrimitiveDeconstruct p = ErrPrimitiveDeconstruct(1);
+        deconstruct(p);
+        return 0;
+    }
+}

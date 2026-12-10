@@ -1,0 +1,7 @@
+class ErrFnNullCall {
+    i32 main(string... args) {
+        fn() f = null;
+        f();
+        return 0;
+    }
+}

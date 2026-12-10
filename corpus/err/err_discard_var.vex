@@ -1,0 +1,8 @@
+#package vex.demo
+
+class DiscardVarErr {
+    fn run() {
+        u32 x = 1;
+        (fn) x;
+    }
+}

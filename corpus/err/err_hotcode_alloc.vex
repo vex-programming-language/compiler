@@ -1,0 +1,10 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+class HotAlloc {
+    #hotcode
+    fn tick() {
+        Counter c = Counter(1);
+    }
+}

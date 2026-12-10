@@ -1,0 +1,12 @@
+#package vex.err
+
+class ErrInfiniteFinalGuard {
+    fn main() {
+        bool neverChanges = false;
+        for (;;) {
+            if (neverChanges) {
+                break;
+            }
+        }
+    }
+}

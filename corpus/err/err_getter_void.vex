@@ -1,0 +1,14 @@
+class ErrGetterVoid {
+    struct {
+        i32 val;
+    }
+
+    construct(i32 v) {
+        self.val = v;
+    }
+
+    #getter fn nothing(self) {
+        i32 x = self.val;
+        _ = x;
+    }
+}

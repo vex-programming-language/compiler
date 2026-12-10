@@ -1,0 +1,5 @@
+class ErrIntrinsicWithBody {
+    #intrinsic i32 bad() {
+        return 1;
+    }
+}

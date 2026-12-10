@@ -1,0 +1,25 @@
+#package vex.example
+
+#import core.lang.Console
+#import core.structures.ArrayList
+
+/**
+ * Demonstrates automatic compiler-managed arena allocation via construct()
+ * and explicit deconstruct().
+ */
+class ArenaScratch {
+    i32 main(string... args) {
+        i32 sum = 0;
+        ArrayList<i32> nums = ArrayList(4);
+        for (i32 i = 1; i <= 5; ++i) {
+            ArrayList.add(nums, i * 10);
+        }
+        for (bytes i = 0; i < ArrayList.len(nums); ++i) {
+            sum = sum + ArrayList.get(nums, i);
+        }
+        ArrayList.close(nums);
+        deconstruct(nums);
+        Console.print("ArenaScratch sum=", sum);
+        return sum == 150 ? 0 : 1;
+    }
+}

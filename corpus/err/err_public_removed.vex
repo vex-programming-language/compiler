@@ -1,0 +1,7 @@
+#package vex.demo
+
+final class PublicRemovedTest {
+    struct {
+        public u32 x
+    }
+}

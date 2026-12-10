@@ -1,0 +1,12 @@
+#package vex.demo
+
+#import core.lang.Console
+
+class BareBlockTest {
+    i32 main(string... args) {
+        {
+            Console.print("bare block");
+        }
+        return 0;
+    }
+}

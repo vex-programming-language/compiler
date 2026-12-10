@@ -1,0 +1,9 @@
+#package vex.demo
+
+class MissingReturnTest {
+    i32 compute(bool cond) {
+        if (cond) {
+            return 42;
+        }
+    }
+}

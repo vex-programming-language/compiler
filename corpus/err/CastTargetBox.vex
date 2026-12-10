@@ -1,0 +1,9 @@
+class CastTargetBox {
+    struct {
+        i32 x;
+    }
+
+    construct(i32 v) {
+        self.x = v;
+    }
+}

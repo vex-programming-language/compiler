@@ -1,0 +1,8 @@
+#package vex.demo
+
+final class AtomicReadUncachedErr {
+    u64 run() {
+        atomic u64 x = (atomic) 1;
+        return x;
+    }
+}

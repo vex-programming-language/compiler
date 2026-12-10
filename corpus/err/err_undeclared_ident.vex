@@ -1,0 +1,5 @@
+class ErrUndeclaredIdent {
+    i32 main() {
+        return missingVar + 1;
+    }
+}

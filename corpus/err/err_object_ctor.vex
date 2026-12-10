@@ -1,0 +1,6 @@
+class ErrObjectCtor {
+    i32 main(string... args) {
+        Object x = Object();
+        return 0;
+    }
+}

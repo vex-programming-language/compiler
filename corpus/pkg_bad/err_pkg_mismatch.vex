@@ -1,6 +1,0 @@
-#package vex.wrong
-
-final class BadPkg {
-    fn run() {
-    }
-}

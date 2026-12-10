@@ -1,0 +1,13 @@
+#package vex.example
+
+#import core.lang.Console
+
+/**
+ * Minimal standalone vex lang example.
+ */
+class HelloWorld {
+    i32 main(string... args) {
+        Console.print("Hello from vex lang!");
+        return 0;
+    }
+}

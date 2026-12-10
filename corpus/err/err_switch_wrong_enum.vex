@@ -1,0 +1,20 @@
+#import EnumOtherColor
+
+class ErrSwitchWrongEnum {
+    enum RED;
+    enum BLUE;
+
+    i32 check(ErrSwitchWrongEnum v) {
+        switch (v) {
+            case ErrSwitchWrongEnum.RED: {
+                return 1;
+            }
+            case EnumOtherColor.CYAN: {
+                return 2;
+            }
+            case ErrSwitchWrongEnum.BLUE: {
+                return 3;
+            }
+        }
+    }
+}

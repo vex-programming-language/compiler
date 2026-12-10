@@ -1,0 +1,13 @@
+class ErrSetterNoVal {
+    struct {
+        i32 val;
+    }
+
+    construct(i32 v) {
+        self.val = v;
+    }
+
+    #setter fn reset(self) {
+        self.val = 0;
+    }
+}

@@ -1,0 +1,6 @@
+class ErrShiftNeg {
+    i32 main() {
+        i32 x = 16;
+        return x >> -1;
+    }
+}

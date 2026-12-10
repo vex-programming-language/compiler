@@ -1,0 +1,11 @@
+#package vex.err
+
+class ErrStructBadToken {
+    struct {
+        i32 x = 1;
+    }
+
+    fn main() {
+        u32 y = 1;
+    }
+}

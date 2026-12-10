@@ -1,0 +1,11 @@
+#package vex.demo
+
+class EmptyLambdaErr {
+    private fn callIt(fn() cb) {
+        cb();
+    }
+
+    fn run() {
+        callIt(() {});
+    }
+}

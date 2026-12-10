@@ -1,0 +1,17 @@
+class ErrCtorArity {
+    struct {
+        i32 a;
+        i32 b;
+    }
+
+    construct(i32 a, i32 b) {
+        self.a = a;
+        self.b = b;
+    }
+
+    i32 main() {
+        ErrCtorArity o = ErrCtorArity(1);
+        deconstruct(o);
+        return 0;
+    }
+}

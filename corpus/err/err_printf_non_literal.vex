@@ -1,0 +1,10 @@
+#package vex.err
+
+#import core.lang.Console
+
+class ErrPrintfNonLiteral {
+    fn main() {
+        string msg = "hi";
+        Console.printf(msg);
+    }
+}

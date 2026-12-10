@@ -1,0 +1,11 @@
+#package vex.demo
+
+class ErrUnknownField {
+    struct {
+        i32 x
+    }
+
+    i32 bad(self) {
+        return self.typo;
+    }
+}

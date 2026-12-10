@@ -1,0 +1,5 @@
+#package vex.demo
+
+class ErrEnumValue {
+    enum HELLO = 34;
+}

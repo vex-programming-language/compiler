@@ -1,0 +1,12 @@
+#import EnumOtherColor
+
+class ErrEnumCrossAssign {
+    enum RED;
+    enum BLUE;
+
+    i32 main() {
+        ErrEnumCrossAssign c = ErrEnumCrossAssign.RED;
+        c = EnumOtherColor.CYAN;
+        return 0;
+    }
+}

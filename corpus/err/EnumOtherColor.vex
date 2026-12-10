@@ -1,0 +1,4 @@
+class EnumOtherColor {
+    enum CYAN;
+    enum MAGENTA;
+}

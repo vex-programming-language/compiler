@@ -1,0 +1,11 @@
+class ErrLambdaCapture {
+    i32 main(string... args) {
+        fn() x = Console::flush;
+        fn() y = {
+            Console.print("hello world\n");
+            x();
+        };
+        y();
+        return 0;
+    }
+}

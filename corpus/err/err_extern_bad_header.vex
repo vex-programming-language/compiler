@@ -1,0 +1,11 @@
+#package vex.err
+
+class ErrExternBadHeader {
+    extern "../evil.h" {
+        fn bad();
+    }
+
+    fn main() {
+        u32 x = 1;
+    }
+}

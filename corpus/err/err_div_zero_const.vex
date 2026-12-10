@@ -1,0 +1,6 @@
+class ErrDivZeroConst {
+    i32 main() {
+        i32 x = 10 / 0;
+        return x;
+    }
+}

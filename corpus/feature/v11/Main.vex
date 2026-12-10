@@ -1,0 +1,24 @@
+#package feature.v11
+
+#import core.lang.Console
+#import vex.demo.VexV11Suite
+
+/**
+ * Entry point for the v1.1 feature suite using i32 main(string... args).
+ */
+class Main {
+    /**
+     * Program entry point.
+     *
+     * @param args command-line arguments slice
+     * @return 0 on success
+     */
+    i32 main(string... args) {
+        if (args.len == 0) {
+            return 1;
+        }
+        VexV11Suite.run();
+        Console.print("v1.1 suite OK");
+        return 0;
+    }
+}

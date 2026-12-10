@@ -1,0 +1,5 @@
+class ErrDupParam {
+    i32 add(i32 a, i32 a) {
+        return a;
+    }
+}

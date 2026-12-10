@@ -1,0 +1,18 @@
+class ErrSwitchDupCase {
+    enum ONE;
+    enum TWO;
+
+    i32 check(ErrSwitchDupCase v) {
+        switch (v) {
+            case ErrSwitchDupCase.ONE: {
+                return 1;
+            }
+            case ErrSwitchDupCase.ONE: {
+                return 2;
+            }
+            case ErrSwitchDupCase.TWO: {
+                return 3;
+            }
+        }
+    }
+}

@@ -1,0 +1,91 @@
+#package vex.demo
+
+#import core.lang.Console
+#import core.structures.Reactive
+
+class VexV1Suite {
+    class Mode {
+        enum fast;
+        enum balanced;
+        enum safe;
+    }
+
+    private fn runCallback(fn() cb) {
+        cb();
+    }
+
+    #final fn run() {
+        u32 score = 85;
+        string grade = "F";
+        if (score >= 90) {
+            grade = "A";
+        } else if (score >= 80) {
+            grade = "B";
+        } else {
+            grade = "C";
+        }
+        bool isB = (grade == "B");
+        Console.print("grade = ", grade, ", grade == B: ", isB);
+
+        u32 loops = 0;
+        for (;;) {
+            ++loops;
+            if (loops == 2) {
+                continue;
+            }
+            if (loops == 4) {
+                break;
+            }
+        }
+        Console.print("loop count = ", loops);
+
+        Mode outer = Mode.balanced;
+        Mode inner = Mode.safe;
+        u32 swResult = 0;
+        switch (outer) {
+            case Mode.fast: {
+                swResult = 1;
+            }
+            case Mode.balanced: {
+                switch (inner) {
+                    case Mode.fast: {
+                        swResult = 10;
+                    }
+                    case Mode.balanced: {
+                        swResult = 20;
+                    }
+                    case Mode.safe: {
+                        swResult = 30;
+                    }
+                }
+            }
+            case Mode.safe: {
+                swResult = 3;
+            }
+        }
+        Console.print("nested switch = ", swResult);
+
+        f64 p = 2 ** 10;
+        i32 roundedUp = (i32) 2.7;
+        i32 roundedDown = (i32) 2.2;
+        u32 mask = (0x0F << 4) | 0x05;
+        u32 ter = (mask > 100) ? 1 : 0;
+        utf8 ch = 'V';
+        Console.print("2**10 = ", p, ", trunc(2.7) = ", roundedUp, ", trunc(2.2) = ", roundedDown,
+                      ", mask = ", mask, ", ter = ", ter, ", ch = ", ch,
+                      ", Object.size(u64) = ", Object.size(u64));
+
+        runCallback(() {
+            Console.print("captureless lambda ran!");
+        });
+
+        Reactive<u32> count = Reactive(0);
+        Reactive.setOnChanged(count, (u32 v) {
+            Console.print("Reactive<u32> onChanged: ", v);
+        });
+        Reactive.set(count, 7);
+        Reactive.set(count, 7);
+        Reactive.set(count, 42);
+        Console.print("Reactive<u32> #final = ", Reactive.get(count));
+    }
+}

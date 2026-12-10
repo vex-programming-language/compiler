@@ -1,0 +1,9 @@
+#package vex.demo
+
+#import vex.demo.Counter
+
+class BlockClassAssignErr {
+    fn run() {
+        i32[] t = Counter(1);
+    }
+}

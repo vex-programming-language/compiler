@@ -1,0 +1,11 @@
+#package vex.demo
+
+#import vex.demo.AnnotA
+#import vex.demo.AnnotB
+
+class AnnotCollision {
+    #tag()
+    fn run() {
+        u32 marker = 1;
+    }
+}

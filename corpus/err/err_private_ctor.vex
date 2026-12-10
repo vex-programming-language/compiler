@@ -1,0 +1,9 @@
+#import PrivateCtorTarget
+
+class ErrPrivateCtor {
+    i32 main(string... args) {
+        PrivateCtorTarget t = PrivateCtorTarget(1);
+        deconstruct(t);
+        return 0;
+    }
+}

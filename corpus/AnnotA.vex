@@ -1,7 +1,0 @@
-#package vex.demo
-
-class AnnotA {
-    annotation {
-        tag()
-    }
-}

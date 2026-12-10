@@ -1,0 +1,5 @@
+class ErrCtorNoStruct {
+    construct(i32 x) {
+        _ = x;
+    }
+}

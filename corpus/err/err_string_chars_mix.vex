@@ -1,0 +1,8 @@
+#package vex.demo
+
+class StringCharsMix {
+    fn run() {
+        utf8[] c = utf8[3];
+        string s = c;
+    }
+}

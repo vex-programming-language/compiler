@@ -1,0 +1,5 @@
+#package vex.demo
+
+class AnnotB {
+    Annotation #tag();
+    Annotation #whatever();}

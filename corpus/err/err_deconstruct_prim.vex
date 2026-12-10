@@ -1,0 +1,8 @@
+#package vex.demo
+
+class DeconPrim {
+    fn run() {
+        u32 x = 5;
+        deconstruct(x);
+    }
+}

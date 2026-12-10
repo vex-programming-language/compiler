@@ -1,0 +1,8 @@
+class ErrOpBitwiseFloat {
+    i32 main() {
+        f64 a = 1.5;
+        f64 b = 2.5;
+        f64 c = a & b;
+        return (i32) c;
+    }
+}

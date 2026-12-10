@@ -1,0 +1,11 @@
+class ErrHotcodeTransitive {
+    i32[] makeBuf() {
+        return i32[8];
+    }
+
+    #hotcode i32 hotEntry() {
+        i32[] b = ErrHotcodeTransitive.makeBuf();
+        deconstruct(b);
+        return 0;
+    }
+}

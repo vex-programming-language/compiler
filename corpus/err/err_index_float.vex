@@ -1,0 +1,9 @@
+class ErrIndexFloat {
+    i32 main() {
+        i32[] arr = i32[4];
+        f64 idx = 1.5;
+        i32 v = arr[idx];
+        deconstruct(arr);
+        return v;
+    }
+}

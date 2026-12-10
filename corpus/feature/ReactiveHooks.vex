@@ -1,0 +1,47 @@
+#package vex.demo
+
+#import core.lang.Console
+#import core.structures.Reactive
+
+/**
+ * Verifies Reactive<T> lifecycle hooks: onSet, onChanged, and onRemove.
+ */
+class ReactiveHooks {
+    i32 setCount = 0;
+    i32 changeCount = 0;
+    i32 removedValue = 0;
+
+    fn onSetCb(i32 v) {
+        setCount = setCount + 1;
+        Console.print("set=", v);
+    }
+
+    fn onChangedCb(i32 v) {
+        changeCount = changeCount + 1;
+        Console.print("changed=", v);
+    }
+
+    fn onRemoveCb(i32 v) {
+        removedValue = v;
+        Console.print("removed=", v);
+    }
+
+    i32 main(string... args) {
+        Reactive<i32> cell = Reactive(1);
+        Reactive.setOnSet(cell, ReactiveHooks::onSetCb);
+        Reactive.setOnChanged(cell, ReactiveHooks::onChangedCb);
+        Reactive.setOnRemove(cell, ReactiveHooks::onRemoveCb);
+
+        Reactive.set(cell, 1);
+        Reactive.set(cell, 7);
+        Reactive.set(cell, 7);
+        deconstruct(cell);
+
+        if (setCount != 3 || changeCount != 1 || removedValue != 7) {
+            Console.print("FAIL ReactiveHooks");
+            return 1;
+        }
+        Console.print("PASS ReactiveHooks");
+        return 0;
+    }
+}

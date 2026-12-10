@@ -1,0 +1,7 @@
+class ErrCastStringToInt {
+    i32 main() {
+        string s = "42";
+        i32 x = (i32) s;
+        return x;
+    }
+}

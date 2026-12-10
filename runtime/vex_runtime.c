@@ -121,18 +121,12 @@ static fn vex_chunk_register(u8 *base, bytes capBytes, VexArena *owner)
         bytes newCap = s_chunk_span_cap == 0u ? VEX_INIT_CHUNK_SPANS : s_chunk_span_cap * 2u;
         if (newCap < s_chunk_span_cap || newCap > SIZE_MAX / sizeof(VexChunkSpan)) {
             vex_chunk_lock_release();
-            vex_crash_dump("SPAN_TABLE_OOM", __FILE__, __LINE__,
-                           "chunk span table capacity overflow",
-                           base, owner,
-                           "reduce live arena chunks or raise OS memory limit");
+            vex_trap_emit(VEX_TRAP_SPAN_TABLE_OOM_CHUNK_SPAN_TABLE_CAPACITY_OVERFLOW, __FILE__, (u32)(__LINE__), base, owner);
         }
         VexChunkSpan *newSpans = (VexChunkSpan*) vex_os_map_pages(newCap * sizeof(VexChunkSpan));
         if (!newSpans) {
             vex_chunk_lock_release();
-            vex_crash_dump("SPAN_TABLE_OOM", __FILE__, __LINE__,
-                           "failed to grow chunk span table",
-                           base, owner,
-                           "reduce live arena chunks or raise OS memory limit");
+            vex_trap_emit(VEX_TRAP_SPAN_TABLE_OOM_FAILED_GROW_CHUNK_SPAN_TABLE, __FILE__, (u32)(__LINE__), base, owner);
         }
         if (s_chunk_spans && s_chunk_span_count > 0u) {
             memcpy(newSpans, s_chunk_spans, s_chunk_span_count * sizeof(VexChunkSpan));
@@ -607,10 +601,7 @@ void *vex_arena_alloc(VexArena *arena, u64 typeTag, bytes sz, u64 *outHandleId)
 {
     void *ptr = vex_arena_try_alloc(arena, typeTag, sz, outHandleId);
     if (!ptr) {
-        vex_crash_dump("ARENA_EXHAUSTED", __FILE__, __LINE__,
-                       "arena exhausted byte or page budget",
-                       nullptr, arena,
-                       "raise arena budget or reset transient scratch between frames");
+        vex_trap_emit(VEX_TRAP_ARENA_EXHAUSTED_ARENA_EXHAUSTED_BYTE_PAGE_BUDGET, __FILE__, (u32)(__LINE__), nullptr, arena);
     }
     return ptr;
 }
@@ -861,14 +852,12 @@ _Noreturn fn vex_crash_dump(string kind, string file, u32 line, string msg,
 
 _Noreturn fn vex_crash_msg(string file, u32 line, string msg)
 {
-    vex_crash_dump("SYSTEM_CRASH", file, line, msg, nullptr, nullptr,
-                   "inspect the invariant failure above");
+    vex_trap_emit_msg(VEX_TRAP_SYSTEM_CRASH_EXPLICIT_SYSTEM_CRASH_INVARIANT_FAILURE, file, (u32)(line), msg, nullptr, nullptr);
 }
 
 _Noreturn fn vex_crash_now(string file, u32 line)
 {
-    vex_crash_dump("SYSTEM_CRASH", file, line, "explicit System.crash()", nullptr, nullptr,
-                   "explicit trap triggered");
+    vex_trap_emit(VEX_TRAP_SYSTEM_CRASH_EXPLICIT_SYSTEM_CRASH, file, (u32)(line), nullptr, nullptr);
 }
 
 bytes vex_str_len(string s)
@@ -891,10 +880,11 @@ string vex_str_slice(VexArena *arena, string s, i64 start, i64 end, string file,
 {
     bytes total = vex_str_len(s);
     if (start < 0 || end < start || (bytes) end > total) {
-        vex_crash_dump("SLICE_BOUNDS", file, line,
-                       "string sub-slice range out of bounds",
-                       s, nullptr,
-                       "ensure 0 <= start <= end <= s.len");
+        vex_trap_emit(VEX_TRAP_SLICE_BOUNDS_STRING_SUB_SLICE_RANGE_OUT, file, (u32)(line), s, nullptr);
+    }
+    if ((start < (i64) total && (((u8) s[start]) & 0xC0u) == 0x80u) ||
+        (end < (i64) total && (((u8) s[end]) & 0xC0u) == 0x80u)) {
+        vex_trap_emit(VEX_TRAP_UTF8_BOUND_CODEPOINT_SPLIT, file, (u32)(line), s, nullptr);
     }
     bytes len = (bytes) (end - start);
     utf8 *buf = (utf8*) vex_arena_alloc(arena, 0x0002u, len + 1u, nullptr);
@@ -928,10 +918,7 @@ void *vex_slice_alloc_raw(VexArena *arena, bytes elemSize, bytes count)
         return nullptr;
     }
     if (count > SIZE_MAX / elemSize) {
-        vex_crash_dump("ALLOC_OVERFLOW", "vex_runtime.c", (u32) __LINE__,
-                       "slice allocation byte count overflow",
-                       nullptr, nullptr,
-                       "ensure count * elemSize fits in bytes (size_t)");
+        vex_trap_emit(VEX_TRAP_ALLOC_OVERFLOW_SLICE_ALLOCATION_BYTE_COUNT_OVERFLOW, "vex_runtime.c", (u32)((u32) __LINE__), nullptr, nullptr);
     }
     bytes total = elemSize * count;
     return vex_arena_alloc(arena, 0x0004u, total, nullptr);
@@ -943,10 +930,7 @@ void *vex_block_copy_raw(VexArena *arena, const void *srcPtr, bytes elemSize, by
         return nullptr;
     }
     if (count > SIZE_MAX / elemSize) {
-        vex_crash_dump("ALLOC_OVERFLOW", "vex_runtime.c", (u32) __LINE__,
-                       "block copy byte count overflow",
-                       nullptr, nullptr,
-                       "ensure count * elemSize fits in bytes (size_t)");
+        vex_trap_emit(VEX_TRAP_ALLOC_OVERFLOW_BLOCK_COPY_BYTE_COUNT_OVERFLOW, "vex_runtime.c", (u32)((u32) __LINE__), nullptr, nullptr);
     }
     bytes total = elemSize * count;
     void *dst = vex_arena_alloc(arena, 0x0004u, total, nullptr);
@@ -957,17 +941,11 @@ void *vex_block_copy_raw(VexArena *arena, const void *srcPtr, bytes elemSize, by
 void vex_checked_handle_live(u64 id, const void *ptr, string file, u32 line)
 {
     if (!ptr || ptr == VEX_FREED_SENTINEL || id == 0u) {
-        vex_crash_dump("HANDLE_FAULT", file, line,
-                       "dereference of null or freed class handle",
-                       ptr, nullptr,
-                       "initialize handle via Class(...) or check != null before use");
+        vex_trap_emit(VEX_TRAP_HANDLE_FAULT_DEREFERENCE_NULL_FREED_CLASS_HANDLE, file, (u32)(line), ptr, nullptr);
     }
     VexMemoryHeader *hdr = nullptr;
     if (!vex_validate_header(ptr, &hdr, nullptr) || (*hdr).typeId != id) {
-        vex_crash_dump("STALE_HANDLE", file, line,
-                       "handle generation mismatch or corrupted block header",
-                       ptr, nullptr,
-                       "do not use aliases after deconstruct(obj)");
+        vex_trap_emit(VEX_TRAP_STALE_HANDLE_HANDLE_GENERATION_MISMATCH_CORRUPTED_BLOCK, file, (u32)(line), ptr, nullptr);
     }
 }
 
@@ -977,17 +955,11 @@ bool vex_handle_truthy(u64 id, const void *ptr, string file, u32 line)
         return false;
     }
     if (!ptr || ptr == VEX_FREED_SENTINEL || id == 0u) {
-        vex_crash_dump("USE_AFTER_FREE", file, line,
-                       "truthy check on freed or corrupted class handle",
-                       ptr, nullptr,
-                       "do not inspect handles after deconstruct(obj)");
+        vex_trap_emit(VEX_TRAP_USE_AFTER_FREE_TRUTHY_CHECK_FREED_CORRUPTED_CLASS, file, (u32)(line), ptr, nullptr);
     }
     VexMemoryHeader *hdr = nullptr;
     if (!vex_validate_header(ptr, &hdr, nullptr) || (*hdr).typeId != id) {
-        vex_crash_dump("USE_AFTER_FREE", file, line,
-                       "truthy check on stale alias after deconstruct or arena destroy",
-                       ptr, nullptr,
-                       "do not inspect aliases after deconstruct(obj)");
+        vex_trap_emit(VEX_TRAP_USE_AFTER_FREE_TRUTHY_CHECK_STALE_ALIAS_AFTER, file, (u32)(line), ptr, nullptr);
     }
     return true;
 }
@@ -999,10 +971,7 @@ u64 vex_unbox_handle(VexAny val, const VexClass *expected, string file, u32 line
     }
     if (!val.cls || !expected || !(*val.cls).name || !(*expected).name ||
         (val.cls != expected && strcmp((*val.cls).name, (*expected).name) != 0)) {
-        vex_crash_dump("TYPE_FAULT", file, line,
-                       "cannot unbox 'any' to incompatible class handle",
-                       val.ptr, nullptr,
-                       "verify Class.of(val) before casting from any");
+        vex_trap_emit(VEX_TRAP_TYPE_FAULT_CANNOT_UNBOX_ANY_INCOMPATIBLE_CLASS, file, (u32)(line), val.ptr, nullptr);
     }
     vex_checked_handle_live(val.id, val.ptr, file, line);
     return val.id;

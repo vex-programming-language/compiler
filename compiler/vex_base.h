@@ -88,6 +88,9 @@ static inline bool VexStr_equalsC(VexStr a, string c)
     if (a.len != clen) {
         return false;
     }
+    if (clen == 0u) {
+        return true;
+    }
     return memcmp(a.data, c, clen) == 0;
 }
 
@@ -145,9 +148,17 @@ static inline any VexCompilerArena_alloc(VexCompilerArena *arena, bytes sz)
         return nullptr;
     }
     VexCompilerSlab *cur = (*arena).head;
+    if ((*cur).offset > SIZE_MAX - 15u) {
+        fprintf(stderr, "vexc: compiler arena offset overflow\n");
+        abort();
+    }
     bytes aligned = ((*cur).offset + 15u) & ~(bytes) 15u;
-    if (aligned + sz > (*cur).cap) {
-        bytes nextCap = (*cur).cap * 2u;
+    if (aligned > (*cur).cap || sz > (*cur).cap - aligned) {
+        if (sz > SIZE_MAX - 64u) {
+            fprintf(stderr, "vexc: compiler arena allocation size overflow (%zu bytes)\n", sz);
+            abort();
+        }
+        bytes nextCap = ((*cur).cap <= SIZE_MAX / 2u) ? ((*cur).cap * 2u) : SIZE_MAX;
         if (nextCap < sz + 64u) {
             nextCap = sz + 64u;
         }
@@ -170,6 +181,9 @@ static inline any VexCompilerArena_alloc(VexCompilerArena *arena, bytes sz)
 static inline any VexCompilerArena_grow(VexCompilerArena *arena, any oldPtr, bytes oldBytes, bytes newBytes)
 {
     any next = VexCompilerArena_alloc(arena, newBytes);
+    if (!next) {
+        return nullptr;
+    }
     if (oldPtr && oldBytes > 0u) {
         bytes copyBytes = oldBytes < newBytes ? oldBytes : newBytes;
         memcpy(next, oldPtr, copyBytes);
@@ -179,7 +193,14 @@ static inline any VexCompilerArena_grow(VexCompilerArena *arena, any oldPtr, byt
 
 static inline string VexStr_dupC(VexCompilerArena *arena, VexStr s)
 {
+    if (s.len == SIZE_MAX) {
+        fprintf(stderr, "vexc: string length overflow\n");
+        abort();
+    }
     char *buf = (char*) VexCompilerArena_alloc(arena, s.len + 1u);
+    if (!buf) {
+        return nullptr;
+    }
     if (s.len > 0u) {
         memcpy(buf, s.data, s.len);
     }

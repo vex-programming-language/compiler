@@ -13,27 +13,16 @@ typedef enum VexTokenKind {
     VEX_TOK_DIR_PACKAGE,
     VEX_TOK_DIR_IMPORT,
     VEX_TOK_DIR_OVERRIDE,
-    VEX_TOK_DIR_NATIVE,
     VEX_TOK_DIR_ANNOTATION,
 
     VEX_TOK_KW_CLASS,
-    VEX_TOK_KW_ENUM,
+    VEX_TOK_KW_ABSTRACT,
     VEX_TOK_KW_STRUCT,
-    VEX_TOK_KW_INHERITS,
-    VEX_TOK_KW_ANNOTATION,
-    VEX_TOK_KW_PUBLIC,
+    VEX_TOK_KW_INTERNAL,
     VEX_TOK_KW_PRIVATE,
-    VEX_TOK_KW_FINAL,
     VEX_TOK_KW_ATOMIC,
-    VEX_TOK_KW_DISCARD,
-    VEX_TOK_KW_INTRINSIC,
-    VEX_TOK_KW_ASM,
-    VEX_TOK_KW_SIZEOF,
-    VEX_TOK_KW_ALIGNOF,
     VEX_TOK_KW_CONSTRUCT,
     VEX_TOK_KW_DECONSTRUCT,
-    VEX_TOK_KW_PUSH_CONTEXT,
-    VEX_TOK_KW_CONTEXT,
     VEX_TOK_KW_EXTERN,
     VEX_TOK_KW_FN,
     VEX_TOK_KW_SELF,
@@ -41,7 +30,6 @@ typedef enum VexTokenKind {
     VEX_TOK_KW_IF,
     VEX_TOK_KW_ELSE,
     VEX_TOK_KW_WHILE,
-    VEX_TOK_KW_DO,
     VEX_TOK_KW_FOR,
     VEX_TOK_KW_SWITCH,
     VEX_TOK_KW_CASE,
@@ -138,7 +126,7 @@ typedef struct VexTokenList {
     bytes     cap;
 } VexTokenList;
 
-bool vex_lex_all(VexCompilerArena *arena, string src, string filename, VexTokenList *out);
+bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filename, VexTokenList *out);
 string vex_token_kind_name(VexTokenKind kind);
 
 #endif

@@ -42,8 +42,8 @@ typedef enum VexExprKind {
     VEX_EXPR_POSTFIX,
     VEX_EXPR_BINARY,
     VEX_EXPR_TERNARY,
-    VEX_EXPR_SIZEOF,
-    VEX_EXPR_LAMBDA
+    VEX_EXPR_LAMBDA,
+    VEX_EXPR_VIEW_LIT
 } VexExprKind;
 
 /**
@@ -83,6 +83,8 @@ struct VexExpr {
         } call;
         struct {
             VexStr   typeName;
+            VexStr  *genericArgs;
+            bytes    genericArgCount;
             bool     isSlice;
             bool     isAtomicCast;
             bool     isDiscard;
@@ -112,11 +114,17 @@ struct VexExpr {
         } sizeQuery;
         struct {
             u32       lambdaId;
+            VexStr    returnType;
+            bool      returnIsSlice;
             VexParam *params;
             bytes     paramCount;
             VexStmt **body;
             bytes     bodyCount;
         } lambda;
+        struct {
+            VexExpr **items;
+            bytes     itemCount;
+        } viewLit;
     } as;
 };
 
@@ -125,7 +133,12 @@ struct VexExpr {
  */
 typedef struct VexForInitVar {
     VexStr   typeName;
+    VexStr  *genericArgs;
+    bytes    genericArgCount;
     bool     isSlice;
+    bool     isFinal;
+    bool     isAtomic;
+    bool     isNotNull;
     VexStr   varName;
     VexExpr *init;
 } VexForInitVar;
@@ -134,7 +147,8 @@ typedef struct VexForInitVar {
  * Single case arm inside a switch statement.
  */
 typedef struct VexSwitchCase {
-    VexExpr  *value;
+    VexExpr **values;
+    bytes     valueCount;
     bool      isDefault;
     VexStmt **body;
     bytes     bodyCount;
@@ -150,15 +164,12 @@ typedef enum VexStmtKind {
     VEX_STMT_RETURN,
     VEX_STMT_IF,
     VEX_STMT_WHILE,
-    VEX_STMT_DO_WHILE,
     VEX_STMT_FOR_C,
     VEX_STMT_FOR_IN,
     VEX_STMT_SWITCH,
     VEX_STMT_BREAK,
     VEX_STMT_CONTINUE,
-    VEX_STMT_ASM,
     VEX_STMT_DECONSTRUCT,
-    VEX_STMT_PUSH_CONTEXT,
     VEX_STMT_EXPR,
     VEX_STMT_BLOCK
 } VexStmtKind;
@@ -180,6 +191,14 @@ struct VexStmt {
             bool     isSlice;
             bool     isFinal;
             bool     isAtomic;
+            bool     hasIntention;
+            bool     isFnVar;
+            bool     fnVariadic;
+            VexStr   fnReturnType;
+            VexStr  *fnParamTypes;
+            VexStr  *fnParamNames;
+            bool    *fnParamSlices;
+            bytes    fnParamCount;
             VexExpr *init;
         } varDecl;
         struct {
@@ -207,12 +226,18 @@ struct VexStmt {
             bytes          initCount;
             VexExpr       *cond;
             VexExpr       *step;
+            VexStmt       *stepStmt;
             VexStmt      **body;
             bytes          bodyCount;
         } forC;
         struct {
             VexStr    typeName;
+            VexStr   *genericArgs;
+            bytes     genericArgCount;
             bool      isSlice;
+            bool      isFinal;
+            bool      isAtomic;
+            bool      isNotNull;
             VexStr    varName;
             VexExpr  *iterable;
             VexStmt **body;
@@ -260,6 +285,7 @@ struct VexParam {
     bool         isVariadic;
     bool         isFnParam;
     bool         isNotNull;
+    bool         isHandle;
     VexStr       fnReturnType;
     VexStr      *fnParamTypes;
     bytes        fnParamCount;
@@ -279,13 +305,17 @@ typedef struct VexField {
     VexStr       arrayLen;
     bool         isSlice;
     bool         isPublic;
+    bool         isInternal;
+    bool         isPrivate;
     bool         isFinal;
     bool         isAtomic;
     bool         isFnField;
     bool         fnVariadic;
+    bool         fnParamIsPack;
     bool         isNotNull;
     VexStr       fnReturnType;
     VexStr      *fnParamTypes;
+    bool        *fnParamSlices;
     bytes        fnParamCount;
     VexAnnotUse *annots;
     bytes        annotCount;
@@ -311,6 +341,8 @@ typedef struct VexAnnotationItem {
     VexStr    name;
     VexParam *params;
     bytes     paramCount;
+    bool      isInternal;
+    bool      isPrivate;
     u32       line;
 } VexAnnotationItem;
 
@@ -326,6 +358,7 @@ typedef struct VexModuleVar {
     bool     isSlice;
     bool     isFinal;
     bool     isAtomic;
+    bool     isIntrinsic;
     VexExpr *init;
     u32      line;
 } VexModuleVar;
@@ -363,11 +396,17 @@ typedef struct VexMethod {
     bool         isConstruct;
     bool         isDeconstruct;
     bool         isPrivate;
+    bool         isInternal;
+    bool         isAbstract;
     bool         isFinal;
     bool         isOverride;
-    bool         isNative;
     bool         isIntrinsic;
+    bool         isPrimitive;
+    bool         isGetter;
+    bool         isSetter;
+    bool         isInline;
     bool         isHotcode;
+    bool         isDiscrete;
     bool         isNotNull;
     bool         hasSelf;
     bool         isVariadic;
@@ -404,11 +443,24 @@ typedef struct VexFile {
     VexStr             className;
     VexStr             parentName;
     bool               isFinal;
+    bool               isAbstract;
+    bool               isInternal;
+    bool               isPrivate;
     bool               isHotcode;
+    bool               isDiscrete;
+    bool               isPrimitive;
+    VexStr             primitiveAlias;
+    VexStr            *primitiveDecls;
+    bytes              primitiveDeclCount;
+    bytes              primitiveFieldCount;
     bool               hasStruct;
+    bool               hasExplicitStruct;
+    bool               hasInterface;
     bool               inheritsStruct;
     VexStr            *genericParams;
+    bool              *genericParamIsHandle;
     bytes              genericParamCount;
+    bool               hasVariadicGeneric;
 
     VexModuleVar      *modVars;
     bytes              modVarCount;
@@ -422,6 +474,9 @@ typedef struct VexFile {
     bytes              fieldCount;
     VexMethod         *methods;
     bytes              methodCount;
+    VexStr             outerClassName;
+    struct VexFile    *nestedClasses;
+    bytes              nestedClassCount;
 } VexFile;
 
 #endif

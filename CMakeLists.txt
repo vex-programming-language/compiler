@@ -8,6 +8,8 @@ set(CMAKE_C_EXTENSIONS OFF)
 add_executable(vexc
     compiler/vex_lex.c
     compiler/vex_parse.c
+    compiler/vex_overseer.c
+    compiler/vex_doctor.c
     compiler/vex_check.c
     compiler/vex_emit_c.c
     compiler/main.c

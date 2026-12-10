@@ -3,6 +3,8 @@
 
 #include "vex_ast.h"
 
+#define VEX_MAX_PARSE_DEPTH 256u
+
 /**
  * Recursive-descent parser cursor state.
  */
@@ -11,6 +13,7 @@ typedef struct VexParser {
     readonly VexToken *tokens;
     bytes              count;
     bytes              pos;
+    u32                depth;
     u32                nextLambdaId;
     string             filename;
     bool               hadError;

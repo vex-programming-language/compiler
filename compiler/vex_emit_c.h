@@ -1,7 +1,7 @@
 #ifndef VEX_EMIT_C_H
 #define VEX_EMIT_C_H
 
-#include "vex_ast.h"
+#include "vex_overseer.h"
 
 /**
  * Local variable type entry tracked during C23 emission.
@@ -13,6 +13,9 @@ typedef struct VexEmitLocal {
     VexStr  arrayLen;
     bool    isSlice;
     bool    isAtomic;
+    bool    isFnVar;
+    bool    fnVariadic;
+    VexStr  fnVarParam0;
 } VexEmitLocal;
 
 /**
@@ -29,6 +32,7 @@ typedef struct VexGenericInst {
  * Per-file C23 code emitter state.
  */
 typedef struct VexEmitCtx {
+    readonly VexOverseer *overseer;
     VexCompilerArena     *arena;
     readonly VexFile     *files;
     bytes                 fileCount;
@@ -42,6 +46,9 @@ typedef struct VexEmitCtx {
     const VexStr         *substParams;
     const VexStr         *substArgs;
     bytes                 substCount;
+    bytes                 substArgCount;
+    VexStr                activePackParamName;
+    bytes                 activePackStartIdx;
     VexStr                activeMangledClass;
     VexStr                activeReturnType;
     bool                  activeReturnIsSlice;
@@ -51,10 +58,13 @@ typedef struct VexEmitCtx {
     u32                   loopDepth;
     u32                   nextCtxId;
     bool                  inConstruct;
+    bool                  inConstInit;
     bool                  isDebug;
+    bool                  hadError;
 } VexEmitCtx;
 
-bool vex_emit_c_program(VexCompilerArena *arena, readonly VexFile *files,
-                        bytes fileCount, string outDir, bool isDebug);
+bool vex_emit_c_program(readonly VexOverseer *ov, VexCompilerArena *arena,
+                        readonly VexFile *files, bytes fileCount,
+                        string outDir, bool isDebug, bool isLib);
 
 #endif

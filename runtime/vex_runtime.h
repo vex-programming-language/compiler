@@ -273,6 +273,7 @@ fn vex_arena_leave(VexArenaMark mark);
 fn vex_throw_prefix(string file, u32 line);
 _Noreturn fn vex_crash_dump(string kind, string file, u32 line, string msg,
                             const void *ptr, const VexArena *arena, string tip);
+#include "vex_trap_gen.h"
 _Noreturn fn vex_crash_msg(string file, u32 line, string msg);
 _Noreturn fn vex_crash_now(string file, u32 line);
 
@@ -351,20 +352,14 @@ static inline u64 vex_hash_str(string s)
 static inline fn vex_require_not_null(bool isNull, string msg, string file, u32 line)
 {
     if (isNull) {
-        vex_crash_dump("NULL_FAULT", file, line,
-                       msg ? msg : "null reference passed to Object.requireNotNull",
-                       nullptr, nullptr,
-                       "check != null before calling Object.requireNotNull");
+        vex_trap_emit_msg(VEX_TRAP_NULL_FAULT_NULL_REFERENCE_PASSED_OBJECT_REQUIRENOTNULL, file, (u32)(line), msg, nullptr, nullptr);
     }
 }
 
 static inline bytes vex_checked_alloc_len(i64 n, string file, u32 line)
 {
     if (n < 0) {
-        vex_crash_dump("INDEX_FAULT", file, line,
-                       "negative block allocation length",
-                       nullptr, nullptr,
-                       "ensure slice allocation length is >= 0");
+        vex_trap_emit(VEX_TRAP_INDEX_FAULT_NEGATIVE_BLOCK_ALLOCATION_LENGTH, file, (u32)(line), nullptr, nullptr);
     }
     return (bytes) n;
 }
@@ -375,10 +370,7 @@ static inline string vex_utf8_to_string(VexArena *arena, VexSlice_utf8 s)
         return "";
     }
     if (s.len == SIZE_MAX) {
-        vex_crash_dump("ALLOC_OVERFLOW", "vex_runtime.h", (u32) __LINE__,
-                       "utf8 to string length overflow",
-                       nullptr, nullptr,
-                       "ensure slice length is less than SIZE_MAX");
+        vex_trap_emit(VEX_TRAP_ALLOC_OVERFLOW_UTF8_STRING_LENGTH_OVERFLOW, "vex_runtime.h", (u32)((u32) __LINE__), nullptr, nullptr);
     }
     utf8 *buf = (utf8*) vex_slice_alloc_raw(arena, 1u, s.len + 1u);
     memcpy(buf, s.ptr, s.len);
@@ -550,10 +542,7 @@ static inline f64 vex_pow_f64(f64 base, f64 exp)
 static inline f32 vex_checked_f32(f32 v, string file, u32 line)
 {
     if (isnan(v)) {
-        vex_crash_dump("FLOAT_NAN_FAULT", file, line,
-                       "floating-point operation produced NaN",
-                       nullptr, nullptr,
-                       "NaN values are forbidden in Vex; guard operands before float math");
+        vex_trap_emit(VEX_TRAP_FLOAT_NAN_FAULT_FLOATING_POINT_OPERATION_PRODUCED_NAN, file, (u32)(line), nullptr, nullptr);
     }
     return v;
 }
@@ -561,10 +550,7 @@ static inline f32 vex_checked_f32(f32 v, string file, u32 line)
 static inline f64 vex_checked_f64(f64 v, string file, u32 line)
 {
     if (isnan(v)) {
-        vex_crash_dump("FLOAT_NAN_FAULT", file, line,
-                       "floating-point operation produced NaN",
-                       nullptr, nullptr,
-                       "NaN values are forbidden in Vex; guard operands before float math");
+        vex_trap_emit(VEX_TRAP_FLOAT_NAN_FAULT_FLOATING_POINT_OPERATION_PRODUCED_NAN, file, (u32)(line), nullptr, nullptr);
     }
     return v;
 }
@@ -573,10 +559,7 @@ static inline f64 vex_checked_pow_f64(f64 base, f64 exp, string file, u32 line)
 {
     f64 out = pow(base, exp);
     if (isnan(out)) {
-        vex_crash_dump("FLOAT_NAN_FAULT", file, line,
-                       "exponentiation (**) produced NaN",
-                       nullptr, nullptr,
-                       "guard negative base with fractional exponent before **");
+        vex_trap_emit(VEX_TRAP_FLOAT_NAN_FAULT_EXPONENTIATION_PRODUCED_NAN, file, (u32)(line), nullptr, nullptr);
     }
     return out;
 }
@@ -602,10 +585,7 @@ static inline void vex_checked_handle(u64 id, const void *ptr, string file, u32 
 static inline bytes vex_checked_idx(i64 idx, bytes len, string file, u32 line)
 {
     if (idx < 0 || (bytes) idx >= len) {
-        vex_crash_dump("BOUNDS_FAULT", file, line,
-                       "index out of bounds",
-                       nullptr, nullptr,
-                       "verify 0 <= idx && idx < len before indexing");
+        vex_trap_emit(VEX_TRAP_BOUNDS_FAULT_INDEX_OUT_BOUNDS, file, (u32)(line), nullptr, nullptr);
     }
     return (bytes) idx;
 }
@@ -613,10 +593,7 @@ static inline bytes vex_checked_idx(i64 idx, bytes len, string file, u32 line)
 static inline bytes vex_checked_slice_len(i64 start, i64 end, bytes len, string file, u32 line)
 {
     if (start < 0 || end < start || (bytes) end > len) {
-        vex_crash_dump("SLICE_BOUNDS", file, line,
-                       "slice range out of bounds",
-                       nullptr, nullptr,
-                       "ensure 0 <= start && start <= end && end <= len");
+        vex_trap_emit(VEX_TRAP_SLICE_BOUNDS_SLICE_RANGE_OUT_BOUNDS, file, (u32)(line), nullptr, nullptr);
     }
     return (bytes) (end - start);
 }
@@ -624,16 +601,10 @@ static inline bytes vex_checked_slice_len(i64 start, i64 end, bytes len, string 
 static inline i64 vex_checked_div_i64(i64 a, i64 b, string file, u32 line)
 {
     if (b == 0) {
-        vex_crash_dump("DIV_ZERO", file, line,
-                       "integer division by zero",
-                       nullptr, nullptr,
-                       "guard divisor != 0 before / or %");
+        vex_trap_emit(VEX_TRAP_DIV_ZERO_INTEGER_DIVISION_ZERO, file, (u32)(line), nullptr, nullptr);
     }
     if (a == INT64_MIN && b == -1) {
-        vex_crash_dump("INT_OVERFLOW", file, line,
-                       "signed division overflow (INT64_MIN / -1)",
-                       nullptr, nullptr,
-                       "avoid dividing INT64_MIN by -1");
+        vex_trap_emit(VEX_TRAP_INT_OVERFLOW_SIGNED_DIVISION_OVERFLOW_INT64_MIN, file, (u32)(line), nullptr, nullptr);
     }
     return a / b;
 }
@@ -641,10 +612,7 @@ static inline i64 vex_checked_div_i64(i64 a, i64 b, string file, u32 line)
 static inline i64 vex_checked_mod_i64(i64 a, i64 b, string file, u32 line)
 {
     if (b == 0) {
-        vex_crash_dump("DIV_ZERO", file, line,
-                       "integer modulo by zero",
-                       nullptr, nullptr,
-                       "guard divisor != 0 before %");
+        vex_trap_emit(VEX_TRAP_DIV_ZERO_INTEGER_MODULO_ZERO, file, (u32)(line), nullptr, nullptr);
     }
     if (a == INT64_MIN && b == -1) {
         return 0;
@@ -655,10 +623,7 @@ static inline i64 vex_checked_mod_i64(i64 a, i64 b, string file, u32 line)
 static inline u64 vex_checked_div_u64(u64 a, u64 b, string file, u32 line)
 {
     if (b == 0u) {
-        vex_crash_dump("DIV_ZERO", file, line,
-                       "unsigned division by zero",
-                       nullptr, nullptr,
-                       "guard divisor != 0 before / or %");
+        vex_trap_emit(VEX_TRAP_DIV_ZERO_UNSIGNED_DIVISION_ZERO, file, (u32)(line), nullptr, nullptr);
     }
     return a / b;
 }
@@ -666,10 +631,7 @@ static inline u64 vex_checked_div_u64(u64 a, u64 b, string file, u32 line)
 static inline u64 vex_checked_mod_u64(u64 a, u64 b, string file, u32 line)
 {
     if (b == 0u) {
-        vex_crash_dump("DIV_ZERO", file, line,
-                       "unsigned modulo by zero",
-                       nullptr, nullptr,
-                       "guard divisor != 0 before %");
+        vex_trap_emit(VEX_TRAP_DIV_ZERO_UNSIGNED_MODULO_ZERO, file, (u32)(line), nullptr, nullptr);
     }
     return a % b;
 }
@@ -678,18 +640,12 @@ static inline f32 vex_div_f32(f32 a, f32 b, string file, u32 line)
 {
 #ifdef VEX_DEBUG
     if (b == 0.0f) {
-        vex_crash_dump("DIV_ZERO", file, line,
-                       "f32 division by zero",
-                       nullptr, nullptr,
-                       "guard divisor != 0.0f before /");
+        vex_trap_emit(VEX_TRAP_DIV_ZERO_F32_DIVISION_ZERO, file, (u32)(line), nullptr, nullptr);
     }
 #endif
     f32 out = a / b;
     if (isnan(out)) {
-        vex_crash_dump("FLOAT_NAN_FAULT", file, line,
-                       "f32 division produced NaN",
-                       nullptr, nullptr,
-                       "NaN values are forbidden in Vex; guard operands before /");
+        vex_trap_emit(VEX_TRAP_FLOAT_NAN_FAULT_F32_DIVISION_PRODUCED_NAN, file, (u32)(line), nullptr, nullptr);
     }
     return out;
 }
@@ -698,18 +654,12 @@ static inline f64 vex_div_f64(f64 a, f64 b, string file, u32 line)
 {
 #ifdef VEX_DEBUG
     if (b == 0.0) {
-        vex_crash_dump("DIV_ZERO", file, line,
-                       "f64 division by zero",
-                       nullptr, nullptr,
-                       "guard divisor != 0.0 before /");
+        vex_trap_emit(VEX_TRAP_DIV_ZERO_F64_DIVISION_ZERO, file, (u32)(line), nullptr, nullptr);
     }
 #endif
     f64 out = a / b;
     if (isnan(out)) {
-        vex_crash_dump("FLOAT_NAN_FAULT", file, line,
-                       "f64 division produced NaN",
-                       nullptr, nullptr,
-                       "NaN values are forbidden in Vex; guard operands before /");
+        vex_trap_emit(VEX_TRAP_FLOAT_NAN_FAULT_F64_DIVISION_PRODUCED_NAN, file, (u32)(line), nullptr, nullptr);
     }
     return out;
 }
@@ -717,10 +667,7 @@ static inline f64 vex_div_f64(f64 a, f64 b, string file, u32 line)
 static inline f64 vex_checked_div_f64(f64 a, f64 b, string file, u32 line)
 {
     if (b == 0.0) {
-        vex_crash_dump("DIV_ZERO", file, line,
-                       "f64 division by zero",
-                       nullptr, nullptr,
-                       "guard divisor != 0.0 before /");
+        vex_trap_emit(VEX_TRAP_DIV_ZERO_F64_DIVISION_ZERO, file, (u32)(line), nullptr, nullptr);
     }
     return a / b;
 }
@@ -728,10 +675,7 @@ static inline f64 vex_checked_div_f64(f64 a, f64 b, string file, u32 line)
 static inline i64 vex_checked_shl_i64(i64 a, i64 b, u32 width, string file, u32 line)
 {
     if (b < 0 || (u64) b >= (u64) width) {
-        vex_crash_dump("SHIFT_FAULT", file, line,
-                       "signed left shift count negative or >= bit width",
-                       nullptr, nullptr,
-                       "ensure 0 <= shift < bit_width before <<");
+        vex_trap_emit(VEX_TRAP_SHIFT_FAULT_SIGNED_LEFT_SHIFT_COUNT_NEGATIVE, file, (u32)(line), nullptr, nullptr);
     }
     return (i64) ((u64) a << (u32) b);
 }
@@ -739,10 +683,7 @@ static inline i64 vex_checked_shl_i64(i64 a, i64 b, u32 width, string file, u32 
 static inline i64 vex_checked_shr_i64(i64 a, i64 b, u32 width, string file, u32 line)
 {
     if (b < 0 || (u64) b >= (u64) width) {
-        vex_crash_dump("SHIFT_FAULT", file, line,
-                       "signed right shift count negative or >= bit width",
-                       nullptr, nullptr,
-                       "ensure 0 <= shift < bit_width before >>");
+        vex_trap_emit(VEX_TRAP_SHIFT_FAULT_SIGNED_RIGHT_SHIFT_COUNT_NEGATIVE, file, (u32)(line), nullptr, nullptr);
     }
     return a >> (u32) b;
 }
@@ -750,10 +691,7 @@ static inline i64 vex_checked_shr_i64(i64 a, i64 b, u32 width, string file, u32 
 static inline u64 vex_checked_shl_u64(u64 a, i64 b, u32 width, string file, u32 line)
 {
     if (b < 0 || (u64) b >= (u64) width) {
-        vex_crash_dump("SHIFT_FAULT", file, line,
-                       "unsigned left shift count negative or >= bit width",
-                       nullptr, nullptr,
-                       "ensure 0 <= shift < bit_width before <<");
+        vex_trap_emit(VEX_TRAP_SHIFT_FAULT_UNSIGNED_LEFT_SHIFT_COUNT_NEGATIVE, file, (u32)(line), nullptr, nullptr);
     }
     return a << (u32) b;
 }
@@ -761,10 +699,7 @@ static inline u64 vex_checked_shl_u64(u64 a, i64 b, u32 width, string file, u32 
 static inline u64 vex_checked_shr_u64(u64 a, i64 b, u32 width, string file, u32 line)
 {
     if (b < 0 || (u64) b >= (u64) width) {
-        vex_crash_dump("SHIFT_FAULT", file, line,
-                       "unsigned right shift count negative or >= bit width",
-                       nullptr, nullptr,
-                       "ensure 0 <= shift < bit_width before >>");
+        vex_trap_emit(VEX_TRAP_SHIFT_FAULT_UNSIGNED_RIGHT_SHIFT_COUNT_NEGATIVE, file, (u32)(line), nullptr, nullptr);
     }
     return a >> (u32) b;
 }
@@ -772,10 +707,7 @@ static inline u64 vex_checked_shr_u64(u64 a, i64 b, u32 width, string file, u32 
 static inline i32 vex_checked_f64_to_i32(f64 v, string file, u32 line)
 {
     if (isnan(v) || isinf(v) || v < (f64) INT32_MIN || v > (f64) INT32_MAX) {
-        vex_crash_dump("FLOAT_CAST_FAULT", file, line,
-                       "float-to-i32 cast on NaN, Inf, or out-of-range value",
-                       nullptr, nullptr,
-                       "validate finite range before casting float to integer");
+        vex_trap_emit(VEX_TRAP_FLOAT_CAST_FAULT_FLOAT_I32_CAST_NAN_INF, file, (u32)(line), nullptr, nullptr);
     }
     return (i32) v;
 }
@@ -783,10 +715,7 @@ static inline i32 vex_checked_f64_to_i32(f64 v, string file, u32 line)
 static inline i64 vex_checked_f64_to_i64(f64 v, string file, u32 line)
 {
     if (isnan(v) || isinf(v) || v < -9223372036854775808.0 || v >= 9223372036854775808.0) {
-        vex_crash_dump("FLOAT_CAST_FAULT", file, line,
-                       "float-to-i64 cast on NaN, Inf, or out-of-range value",
-                       nullptr, nullptr,
-                       "validate finite range before casting float to integer");
+        vex_trap_emit(VEX_TRAP_FLOAT_CAST_FAULT_FLOAT_I64_CAST_NAN_INF, file, (u32)(line), nullptr, nullptr);
     }
     return (i64) v;
 }
@@ -794,10 +723,7 @@ static inline i64 vex_checked_f64_to_i64(f64 v, string file, u32 line)
 static inline u32 vex_checked_f64_to_u32(f64 v, string file, u32 line)
 {
     if (isnan(v) || isinf(v) || v < 0.0 || v > (f64) UINT32_MAX) {
-        vex_crash_dump("FLOAT_CAST_FAULT", file, line,
-                       "float-to-u32 cast on NaN, Inf, negative, or out-of-range value",
-                       nullptr, nullptr,
-                       "validate finite non-negative range before casting float to unsigned integer");
+        vex_trap_emit(VEX_TRAP_FLOAT_CAST_FAULT_FLOAT_U32_CAST_NAN_INF, file, (u32)(line), nullptr, nullptr);
     }
     return (u32) v;
 }
@@ -805,10 +731,7 @@ static inline u32 vex_checked_f64_to_u32(f64 v, string file, u32 line)
 static inline u64 vex_checked_f64_to_u64(f64 v, string file, u32 line)
 {
     if (isnan(v) || isinf(v) || v < 0.0 || v >= 18446744073709551616.0) {
-        vex_crash_dump("FLOAT_CAST_FAULT", file, line,
-                       "float-to-u64 cast on NaN, Inf, negative, or out-of-range value",
-                       nullptr, nullptr,
-                       "validate finite non-negative range before casting float to unsigned integer");
+        vex_trap_emit(VEX_TRAP_FLOAT_CAST_FAULT_FLOAT_U64_CAST_NAN_INF, file, (u32)(line), nullptr, nullptr);
     }
     return (u64) v;
 }
@@ -857,10 +780,7 @@ static inline i64 vex_checked_add_i64(i64 a, i64 b, string file, u32 line)
 {
     i64 out = 0;
     if (__builtin_add_overflow(a, b, &out)) {
-        vex_crash_dump("INT_OVERFLOW", file, line,
-                       "signed integer addition overflow",
-                       nullptr, nullptr,
-                       "widen to i64/i128 or check bounds before adding");
+        vex_trap_emit(VEX_TRAP_INT_OVERFLOW_SIGNED_INTEGER_ADDITION_OVERFLOW, file, (u32)(line), nullptr, nullptr);
     }
     return out;
 }
@@ -869,10 +789,7 @@ static inline i64 vex_checked_sub_i64(i64 a, i64 b, string file, u32 line)
 {
     i64 out = 0;
     if (__builtin_sub_overflow(a, b, &out)) {
-        vex_crash_dump("INT_OVERFLOW", file, line,
-                       "signed integer subtraction overflow",
-                       nullptr, nullptr,
-                       "widen to i64/i128 or check bounds before subtracting");
+        vex_trap_emit(VEX_TRAP_INT_OVERFLOW_SIGNED_INTEGER_SUBTRACTION_OVERFLOW, file, (u32)(line), nullptr, nullptr);
     }
     return out;
 }
@@ -881,10 +798,7 @@ static inline i64 vex_checked_mul_i64(i64 a, i64 b, string file, u32 line)
 {
     i64 out = 0;
     if (__builtin_mul_overflow(a, b, &out)) {
-        vex_crash_dump("INT_OVERFLOW", file, line,
-                       "signed integer multiplication overflow",
-                       nullptr, nullptr,
-                       "widen to i64/i128 or check bounds before multiplying");
+        vex_trap_emit(VEX_TRAP_INT_OVERFLOW_SIGNED_INTEGER_MULTIPLICATION_OVERFLOW, file, (u32)(line), nullptr, nullptr);
     }
     return out;
 }

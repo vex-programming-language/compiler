@@ -296,17 +296,7 @@ static bool VexCli_resolveImportPath(VexCompilerArena *arena, string fromFile,
 
 static fn VexCli_printUsage(void)
 {
-    fprintf(stderr,
-            "Usage:\n"
-            "  vexc lex   <file.vex>\n"
-            "  vexc parse <file.vex>\n"
-            "  vexc check [-L <pkg_root> ...] <file1.vex> [file2.vex ...]\n"
-            "  vexc emit  [-o <out_dir>] [-L <pkg_root> ...] [--debug] <file1.vex> ...\n"
-            "  vexc build [-o <bin|lib.a>] [--lib] [--emit-dir <dir>] [--obj-dir <dir>]\n"
-            "             [--runtime-dir <dir>] [-I <dir> ...] [-L <pkg_root> ...]\n"
-            "             [--cc-file <file.c|.m> ...] [-l <lib> ...] [-framework <Name> ...]\n"
-            "             [--debug] [--sanitize] <file1.vex> ...\n"
-            "  vexc run   [same build flags] <Main.vex> ...\n");
+    vex_note_cli_usage_vexc_lex_file_vex();
 }
 
 static bool VexCli_compileObj(VexCompilerArena *arena, string srcPath, string hdrPath, string objPath,
@@ -352,7 +342,7 @@ static bool VexCli_compileObj(VexCompilerArena *arena, string srcPath, string hd
 
     i32 rc = VexCli_exec((char *const *) args.items);
     if (rc != 0) {
-        fprintf(stderr, "vexc: C23 compile failed for '%s' (exit %d)\n", srcPath, rc);
+        vex_err_cli_c23_compile_failed_exit(srcPath, (i32)(rc));
         return false;
     }
     return true;
@@ -367,7 +357,7 @@ int main(int argc, char **argv)
 
     VexCompilerArena arena;
     if (!VexCompilerArena_init(&arena, VEXC_ARENA_CAP)) {
-        fprintf(stderr, "vexc: failed to initialize compiler arena\n");
+        vex_err_cli_failed_initialize_compiler_arena();
         return 1;
     }
 
@@ -377,7 +367,7 @@ int main(int argc, char **argv)
         bytes srcLen = 0u;
         char *src = VexCli_readFile(&arena, argv[2], &srcLen);
         if (!src) {
-            fprintf(stderr, "vexc: cannot open '%s'\n", argv[2]);
+            vex_err_cli_cannot_open(argv[2]);
             VexCompilerArena_destroy(&arena);
             return 1;
         }
@@ -397,7 +387,7 @@ int main(int argc, char **argv)
         bytes srcLen = 0u;
         char *src = VexCli_readFile(&arena, argv[2], &srcLen);
         if (!src) {
-            fprintf(stderr, "vexc: cannot open '%s'\n", argv[2]);
+            vex_err_cli_cannot_open(argv[2]);
             VexCompilerArena_destroy(&arena);
             return 1;
         }
@@ -417,7 +407,7 @@ int main(int argc, char **argv)
 
     if (strcmp(cmd, "check") != 0 && strcmp(cmd, "emit") != 0 &&
         strcmp(cmd, "build") != 0 && strcmp(cmd, "run") != 0) {
-        fprintf(stderr, "vexc: unknown command '%s'\n", cmd);
+        vex_err_cli_unknown_command(cmd);
         VexCli_printUsage();
         VexCompilerArena_destroy(&arena);
         return 1;
@@ -456,36 +446,36 @@ int main(int argc, char **argv)
         }
         if (!stopOpts && arg[0] == '-') {
             if (strcmp(arg, "-o") == 0) {
-                if (i + 1 >= argc) { fprintf(stderr, "vexc: missing argument after '-o'\n"); VexCompilerArena_destroy(&arena); return 1; }
+                if (i + 1 >= argc) { vex_err_cli_missing_argument_after(); VexCompilerArena_destroy(&arena); return 1; }
                 outArg = argv[++i];
             } else if (strcmp(arg, "--emit-dir") == 0) {
-                if (i + 1 >= argc) { fprintf(stderr, "vexc: missing argument after '--emit-dir'\n"); VexCompilerArena_destroy(&arena); return 1; }
+                if (i + 1 >= argc) { vex_err_cli_missing_argument_after_emit_dir(); VexCompilerArena_destroy(&arena); return 1; }
                 emitDir = argv[++i];
             } else if (strcmp(arg, "--obj-dir") == 0) {
-                if (i + 1 >= argc) { fprintf(stderr, "vexc: missing argument after '--obj-dir'\n"); VexCompilerArena_destroy(&arena); return 1; }
+                if (i + 1 >= argc) { vex_err_cli_missing_argument_after_obj_dir(); VexCompilerArena_destroy(&arena); return 1; }
                 objDir = argv[++i];
             } else if (strcmp(arg, "--runtime-dir") == 0) {
-                if (i + 1 >= argc) { fprintf(stderr, "vexc: missing argument after '--runtime-dir'\n"); VexCompilerArena_destroy(&arena); return 1; }
+                if (i + 1 >= argc) { vex_err_cli_missing_argument_after_runtime_dir(); VexCompilerArena_destroy(&arena); return 1; }
                 runtimeDir = argv[++i];
             } else if (strcmp(arg, "-I") == 0) {
-                if (i + 1 >= argc) { fprintf(stderr, "vexc: missing argument after '-I'\n"); VexCompilerArena_destroy(&arena); return 1; }
+                if (i + 1 >= argc) { vex_err_cli_missing_argument_after_none(); VexCompilerArena_destroy(&arena); return 1; }
                 VexStrVec_push(&arena, &incDirs, argv[++i]);
             } else if (strcmp(arg, "-L") == 0) {
-                if (i + 1 >= argc) { fprintf(stderr, "vexc: missing argument after '-L'\n"); VexCompilerArena_destroy(&arena); return 1; }
+                if (i + 1 >= argc) { vex_err_cli_missing_argument_after_2(); VexCompilerArena_destroy(&arena); return 1; }
                 VexStrVec_push(&arena, &stdlibDirs, argv[++i]);
             } else if (strcmp(arg, "--cc-file") == 0) {
-                if (i + 1 >= argc) { fprintf(stderr, "vexc: missing argument after '--cc-file'\n"); VexCompilerArena_destroy(&arena); return 1; }
+                if (i + 1 >= argc) { vex_err_cli_missing_argument_after_cc_file(); VexCompilerArena_destroy(&arena); return 1; }
                 VexStrVec_push(&arena, &ccFiles, argv[++i]);
             } else if (strcmp(arg, "-l") == 0) {
                 if (i + 1 >= argc || !VexCli_isSafeFlagValue(argv[i + 1])) {
-                    fprintf(stderr, "vexc: invalid or missing library name after '-l'\n");
+                    vex_err_cli_invalid_missing_library_name_after();
                     VexCompilerArena_destroy(&arena);
                     return 1;
                 }
                 VexStrVec_push(&arena, &linkLibs, argv[++i]);
             } else if (strcmp(arg, "-framework") == 0) {
                 if (i + 1 >= argc || !VexCli_isSafeFlagValue(argv[i + 1])) {
-                    fprintf(stderr, "vexc: invalid or missing framework name after '-framework'\n");
+                    vex_err_cli_invalid_missing_framework_name_after();
                     VexCompilerArena_destroy(&arena);
                     return 1;
                 }
@@ -499,7 +489,7 @@ int main(int argc, char **argv)
             } else if (strcmp(arg, "--strict") == 0 || strcmp(arg, "-Werror") == 0) {
                 vex_check_set_strict(true);
             } else {
-                fprintf(stderr, "vexc: unknown option '%s'\n", arg);
+                vex_err_cli_unknown_option(arg);
                 VexCompilerArena_destroy(&arena);
                 return 1;
             }
@@ -536,7 +526,7 @@ int main(int argc, char **argv)
         bytes srcLen = 0u;
         char *src = VexCli_readFile(&arena, path, &srcLen);
         if (!src) {
-            fprintf(stderr, "vexc: cannot open '%s'\n", path);
+            vex_err_cli_cannot_open(path);
             ok = false;
             break;
         }
@@ -592,8 +582,7 @@ int main(int argc, char **argv)
                     VexStrVec_push(&arena, &inputPaths, resolved);
                 }
             } else {
-                fprintf(stderr, "%s:%u: import error [IMPORT]: cannot resolve '#import %.*s'\n",
-                        path, imp.line, (i32) imp.path.len, imp.path.data);
+                vex_err_import_cannot_resolve_import(path, (u32)(imp.line), VexStr_fromParts(imp.path.data, (bytes)((i32) imp.path.len)));
                 ok = false;
             }
         }
@@ -787,7 +776,7 @@ int main(int argc, char **argv)
                 }
                 VexStrVec_push(&arena, &arArgs, nullptr);
                 if (VexCli_exec((char *const *) arArgs.items) != 0) {
-                    fprintf(stderr, "vexc: ar archive failed\n");
+                    vex_err_cli_ar_archive_failed();
                     ok = false;
                 } else {
                     printf("vexc: built archive '%s'\n", bin);
@@ -823,7 +812,7 @@ int main(int argc, char **argv)
 
                 i32 rc = VexCli_exec((char *const *) ldArgs.items);
                 if (rc != 0) {
-                    fprintf(stderr, "vexc: link failed (exit %d)\n", rc);
+                    vex_err_cli_link_failed_exit((i32)(rc));
                     ok = false;
                 } else if (strcmp(cmd, "run") == 0) {
                     string runExe = strchr(bin, '/') ? bin : VexCli_safePathArg(&arena, bin);

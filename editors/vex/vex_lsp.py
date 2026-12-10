@@ -21,31 +21,33 @@ DEFAULT_VEXC_CANDIDATES = [
 
 DIAG_RE = re.compile(r"^(.+?):(\d+):(\d+):\s*(.+)$")
 DIAG_LINE_RE = re.compile(r"^(.+?):(\d+):\s*(.+)$")
-IMPORT_RE = re.compile(r"^\s*#import\s+([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.[A-Z][A-Za-z0-9_]*)\b", re.M)
-CLASS_RE = re.compile(r"^\s*(?:final\s+)?class\s+([A-Z][A-Za-z0-9_]*)\b")
+IMPORT_RE = re.compile(r"^\s*#import\s+([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.[A-Za-z][A-Za-z0-9_]*)\b", re.M)
+CLASS_RE = re.compile(r"^\s*(?:abstract\s+)?class\s+([A-Z][A-Za-z0-9_]*)\b")
 METHOD_RE = re.compile(
-    r"^\s*(?:(?:public|private|final|intrinsic)\s+)*([A-Za-z_][A-Za-z0-9_<>\[\]]*(?:\s*\.\.\.)?)\s+([a-z][A-Za-z0-9_]*)\s*\(([^)]*)\)"
+    r"^\s*(?:(?:internal|private|extern)\s+)*([A-Za-z_][A-Za-z0-9_<>\[\]]*(?:\s*\.\.\.)?)\s+([a-z][A-Za-z0-9_]*)\s*\(([^)]*)\)"
 )
-CONST_RE = re.compile(r"^\s*(?:public\s+)?final\s+([A-Za-z_][A-Za-z0-9_<>\[\]]*)\s+([A-Z][A-Z0-9_]*)\s*=")
-ENUM_RE = re.compile(r"^\s*(?:public\s+)?enum\s+([A-Z][A-Za-z0-9_]*)\b")
+CONST_RE = re.compile(r"^\s*(?:#final\s+)?([A-Za-z_][A-Za-z0-9_<>\[\]]*)\s+([A-Z][A-Z0-9_]*)\s*=")
+ENUM_RE = re.compile(r"^\s*(?:internal\s+|private\s+)?enum\s+([A-Z][A-Za-z0-9_]*)\b")
 ANNOT_DECL_RE = re.compile(r"^\s*([a-z][A-Za-z0-9_]*)\s*\(([^)]*)\)")
 
 KEYWORDS = [
-    "class", "struct", "enum", "annotation", "inherits", "extern", "intrinsic",
-    "construct", "deconstruct", "fn", "public", "private", "final", "atomic",
-    "discard", "push_context", "context", "asm", "sizeof", "alignof", "self",
-    "if", "else", "while", "do", "for", "switch", "case", "default", "break",
-    "continue", "return", "true", "false", "null", "nullptr",
+    "class", "abstract", "struct", "internal", "private", "atomic",
+    "construct", "deconstruct", "extern", "fn", "self",
+    "if", "else", "while", "for", "switch", "case", "default", "break",
+    "continue", "return", "true", "false", "null",
 ]
 
 PRIMITIVE_TYPES = [
     "i8", "i16", "i32", "i64", "i128",
     "u8", "u16", "u32", "u64", "u128",
     "bytes", "b16", "f16", "f32", "f64",
-    "bool", "utf8", "string", "chars", "any",
-    "vec2f", "vec3f", "vec4f", "vec2d", "vec3d", "vec4d",
-    "vec2i", "vec3i", "vec4i", "vec2u", "vec3u", "vec4u",
-    "mat2f", "mat3f", "mat4f", "mat2d", "mat3d", "mat4d",
+    "bool", "utf8", "string", "any", "enum",
+    "array", "atomic", "final", "maybe", "probable", "future",
+    "sync", "reactive", "lazy", "parallel", "virtual",
+    "vec2", "vec3", "vec4", "ivec2", "ivec3", "ivec4",
+    "uvec2", "uvec3", "uvec4", "bvec2", "bvec3", "bvec4",
+    "dvec2", "dvec3", "dvec4",
+    "mat2", "mat3", "mat4", "dmat2", "dmat3", "dmat4",
 ]
 
 
@@ -306,7 +308,7 @@ class VexLspServer:
                 if sub:
                     out.append(sub)
                     seen.add(p)
-        default_annot = (self.workspace_root / "core" / "annotation" / "Annotation.vex").resolve()
+        default_annot = (self.workspace_root / "core" / "primitive" / "Annotation.vex").resolve()
         if default_annot not in seen and default_annot.is_file():
             sub = self._get_index(default_annot)
             if sub:
@@ -557,7 +559,7 @@ class VexLspServer:
         items: List[dict] = []
 
         if re.search(r"#[A-Za-z0-9_]*$", prefix):
-            for kw in ("package", "import"):
+            for kw in ("package", "import", "primitive", "override", "sealed", "hotcode", "intrinsic", "final", "atomic", "readonly"):
                 items.append({"label": kw, "kind": 14, "detail": f"#{kw} directive"})
             for src in self._annotation_sources(idx):
                 for aname, e in src.annotations.items():

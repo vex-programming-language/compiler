@@ -19,7 +19,8 @@ static bool VexEmit_isBuiltinIntrinsicClass(VexStr name)
            VexStr_equalsC(name, "Annotation") ||
            VexStr_equalsC(name, "Enum") ||
            VexStr_equalsC(name, "Object") ||
-           VexStr_equalsC(name, "Function");
+           VexStr_equalsC(name, "Function") ||
+           VexStr_equalsC(name, "ObjC");
 }
 
 static u64 VexEmit_classTag(VexStr name)
@@ -801,6 +802,23 @@ static VexStr VexEmit_inferExprType(readonly VexEmitCtx *ctx, readonly VexExpr *
                 }
                 if (VexStr_equalsC(clsName, "Array") && VexStr_equalsC(fnName, "count")) {
                     return VexStr_fromC("bytes");
+                }
+                if (VexStr_equalsC(clsName, "ObjC")) {
+                    if (VexStr_equalsC(fnName, "sendBool0") || VexStr_equalsC(fnName, "sendBool1")) {
+                        return VexStr_fromC("bool");
+                    }
+                    if (VexStr_equalsC(fnName, "sendF64")) {
+                        return VexStr_fromC("f64");
+                    }
+                    if (VexStr_equalsC(fnName, "sendRect")) {
+                        return VexStr_fromC("vec4d");
+                    }
+                    if (VexStr_equalsC(fnName, "poolPop") || VexStr_equalsC(fnName, "release") ||
+                        VexStr_equalsC(fnName, "sendSetF64") || VexStr_equalsC(fnName, "sendSetSize") ||
+                        VexStr_equalsC(fnName, "sendClearColor")) {
+                        return VexStr_fromC("fn");
+                    }
+                    return VexStr_fromC("u64");
                 }
                 readonly VexFile *targetCls = VexEmit_findClass(ctx, clsName);
                 if (targetCls) {
@@ -3215,6 +3233,42 @@ static fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
                     if (VexStr_equalsC(fnName, "fromBits")) {
                         fputs("vex_f64_from_bits(", out);
                         VexEmit_expr(ctx, (*e).as.call.args[0]);
+                        fputc(')', out);
+                        return;
+                    }
+                }
+
+                if (VexStr_equalsC(clsName, "ObjC")) {
+                    string cFn = nullptr;
+                    if (VexStr_equalsC(fnName, "getClass")) { cFn = "vex_objc_get_class"; }
+                    else if (VexStr_equalsC(fnName, "sel")) { cFn = "vex_objc_sel"; }
+                    else if (VexStr_equalsC(fnName, "nsString")) { cFn = "vex_objc_ns_string"; }
+                    else if (VexStr_equalsC(fnName, "poolPush")) { cFn = "vex_objc_pool_push"; }
+                    else if (VexStr_equalsC(fnName, "poolPop")) { cFn = "vex_objc_pool_pop"; }
+                    else if (VexStr_equalsC(fnName, "retain")) { cFn = "vex_objc_retain"; }
+                    else if (VexStr_equalsC(fnName, "release")) { cFn = "vex_objc_release"; }
+                    else if (VexStr_equalsC(fnName, "defaultMetalDevice")) { cFn = "vex_objc_default_metal_device"; }
+                    else if (VexStr_equalsC(fnName, "send0")) { cFn = "vex_objc_send0"; }
+                    else if (VexStr_equalsC(fnName, "send1")) { cFn = "vex_objc_send1"; }
+                    else if (VexStr_equalsC(fnName, "send2")) { cFn = "vex_objc_send2"; }
+                    else if (VexStr_equalsC(fnName, "send3")) { cFn = "vex_objc_send3"; }
+                    else if (VexStr_equalsC(fnName, "send4")) { cFn = "vex_objc_send4"; }
+                    else if (VexStr_equalsC(fnName, "sendBool0")) { cFn = "vex_objc_send_bool0"; }
+                    else if (VexStr_equalsC(fnName, "sendBool1")) { cFn = "vex_objc_send_bool1"; }
+                    else if (VexStr_equalsC(fnName, "sendF64")) { cFn = "vex_objc_send_f64"; }
+                    else if (VexStr_equalsC(fnName, "sendSetF64")) { cFn = "vex_objc_send_set_f64"; }
+                    else if (VexStr_equalsC(fnName, "sendRect")) { cFn = "vex_objc_send_rect"; }
+                    else if (VexStr_equalsC(fnName, "sendSetSize")) { cFn = "vex_objc_send_set_size"; }
+                    else if (VexStr_equalsC(fnName, "sendInitRect")) { cFn = "vex_objc_send_init_rect"; }
+                    else if (VexStr_equalsC(fnName, "sendClearColor")) { cFn = "vex_objc_send_clear_color"; }
+                    if (cFn) {
+                        fprintf(out, "%s(", cFn);
+                        for (bytes a = 0u; a < (*e).as.call.argCount; a++) {
+                            if (a > 0u) {
+                                fputs(", ", out);
+                            }
+                            VexEmit_expr(ctx, (*e).as.call.args[a]);
+                        }
                         fputc(')', out);
                         return;
                     }
@@ -5701,7 +5755,7 @@ static bool VexEmit_isSafeExternHeader(VexStr h)
 }
 
 static fn VexEmit_emitMethodBody(VexEmitCtx *ctx, FILE *cf, readonly VexFile *f,
-                                 VexStr clsName, readonly VexMethod *m)
+                                 VexStr clsName, readonly VexMethod *m, bool isStaticInline)
 {
     if ((*m).isIntrinsic || (*m).isAbstract) {
         return;
@@ -5709,6 +5763,9 @@ static fn VexEmit_emitMethodBody(VexEmitCtx *ctx, FILE *cf, readonly VexFile *f,
     fprintf(cf, "#line %u \"", (*m).line);
     VexEmit_writeEscapedCString(cf, (*f).filename);
     fputs("\"\n", cf);
+    if (isStaticInline) {
+        fputs("static inline ", cf);
+    }
     VexEmit_methodSigCtx(ctx, cf, clsName, m);
     fputs("\n{\n", cf);
 
@@ -5799,6 +5856,12 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, VexCompilerArena *arena, r
             (i32) (*f).className.len, (*f).className.data,
             (i32) (*f).className.len, (*f).className.data);
     fputs("#include \"vex_runtime.h\"\n", hf);
+    for (bytes i = 0u; i < (*f).importCount; i++) {
+        if (VexStr_equalsC((*f).imports[i].className, "ObjC")) {
+            fputs("#include \"vex_objc.h\"\n", hf);
+            break;
+        }
+    }
     fputs("_Static_assert(VEX_RUNTIME_ABI == 2, \"vex runtime ABI mismatch\");\n", hf);
 
     for (bytes i = 0u; i < (*f).externCount; i++) {
@@ -6033,7 +6096,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, VexCompilerArena *arena, r
                 if ((*f).methods[m].isPrivate && !vex_overseer_is_method_live(ov, fileIdx, m)) {
                     continue;
                 }
-                VexEmit_emitMethodBody(&ctx, cf, f, insts[gi].mangledName, &(*f).methods[m]);
+                VexEmit_emitMethodBody(&ctx, cf, f, insts[gi].mangledName, &(*f).methods[m], false);
             }
         }
         fclose(cf);
@@ -6093,8 +6156,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, VexCompilerArena *arena, r
             continue;
         }
         if ((*m).isGetter || (*m).isSetter || (*m).isInline) {
-            fputs("static inline ", hf);
-            VexEmit_emitMethodBody(&ctx, hf, f, (*f).className, m);
+            VexEmit_emitMethodBody(&ctx, hf, f, (*f).className, m, true);
         }
     }
     ctx.out = prevOut;
@@ -6227,7 +6289,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, VexCompilerArena *arena, r
         if (!(*m).isPrivate && !(*m).isConstruct && ((*m).isGetter || (*m).isSetter || (*m).isInline)) {
             continue;
         }
-        VexEmit_emitMethodBody(&ctx, cf, f, (*f).className, m);
+        VexEmit_emitMethodBody(&ctx, cf, f, (*f).className, m, false);
     }
 
     if (mainMeth) {

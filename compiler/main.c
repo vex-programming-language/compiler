@@ -78,7 +78,8 @@ static bool VexCli_isBuiltinSkip(VexStr name)
            VexStr_equalsC(name, "Range") ||
            VexStr_equalsC(name, "Annotation") ||
            VexStr_equalsC(name, "Object") ||
-           VexStr_equalsC(name, "Enum");
+           VexStr_equalsC(name, "Enum") ||
+           VexStr_equalsC(name, "ObjC");
 }
 
 static bool VexCli_fileExists(string path)

@@ -347,6 +347,19 @@ static bool VexCheck_isBuiltinIntrinsicMethod(VexStr clsName, VexStr methName)
     if (VexStr_equalsC(clsName, "F16") || VexStr_equalsC(clsName, "F32") || VexStr_equalsC(clsName, "F64")) {
         return VexStr_equalsC(methName, "toBits") || VexStr_equalsC(methName, "fromBits");
     }
+    if (VexStr_equalsC(clsName, "ObjC")) {
+        return VexStr_equalsC(methName, "getClass") || VexStr_equalsC(methName, "sel") ||
+               VexStr_equalsC(methName, "nsString") || VexStr_equalsC(methName, "poolPush") ||
+               VexStr_equalsC(methName, "poolPop") || VexStr_equalsC(methName, "retain") ||
+               VexStr_equalsC(methName, "release") || VexStr_equalsC(methName, "defaultMetalDevice") ||
+               VexStr_equalsC(methName, "send0") || VexStr_equalsC(methName, "send1") ||
+               VexStr_equalsC(methName, "send2") || VexStr_equalsC(methName, "send3") ||
+               VexStr_equalsC(methName, "send4") || VexStr_equalsC(methName, "sendBool0") ||
+               VexStr_equalsC(methName, "sendBool1") || VexStr_equalsC(methName, "sendF64") ||
+               VexStr_equalsC(methName, "sendSetF64") || VexStr_equalsC(methName, "sendRect") ||
+               VexStr_equalsC(methName, "sendSetSize") || VexStr_equalsC(methName, "sendInitRect") ||
+               VexStr_equalsC(methName, "sendClearColor");
+    }
     return false;
 }
 
@@ -359,7 +372,8 @@ static bool VexCheck_isBuiltinIntrinsicClassName(VexStr name)
            VexStr_equalsC(name, "Range") || VexStr_equalsC(name, "Enum") ||
            VexStr_equalsC(name, "Annotation") || VexStr_equalsC(name, "Math") ||
            VexStr_equalsC(name, "Memory") || VexStr_equalsC(name, "F16") ||
-           VexStr_equalsC(name, "F32") || VexStr_equalsC(name, "F64");
+           VexStr_equalsC(name, "F32") || VexStr_equalsC(name, "F64") ||
+           VexStr_equalsC(name, "ObjC");
 }
 
 static bool VexCheck_stmtsReachMethod(readonly VexFile *files, bytes fileCount,
@@ -1033,7 +1047,7 @@ static bool VexCheck_isDeclaredIdent(VexScope *sc, VexStr name)
         VexStr_equalsC(name, "UTF8") || VexStr_equalsC(name, "File") ||
         VexStr_equalsC(name, "Annotation") || VexStr_equalsC(name, "Enum") ||
         VexStr_equalsC(name, "Math") || VexStr_equalsC(name, "Arena") ||
-        VexStr_equalsC(name, "Memory")) {
+        VexStr_equalsC(name, "Memory") || VexStr_equalsC(name, "ObjC")) {
         return true;
     }
     if (VexCheck_findClass((*sc).files, (*sc).fileCount, name) != nullptr) {
@@ -1510,6 +1524,23 @@ static VexInferredType VexCheck_inferType(VexScope *sc, readonly VexExpr *e)
                     }
                     if (VexStr_equalsC((*obj).as.lit, "Array") && VexStr_equalsC(mname, "count")) {
                         t.name = VexStr_fromC("bytes");
+                        t.isKnown = true;
+                        return t;
+                    }
+                    if (VexStr_equalsC((*obj).as.lit, "ObjC")) {
+                        if (VexStr_equalsC(mname, "sendBool0") || VexStr_equalsC(mname, "sendBool1")) {
+                            t.name = VexStr_fromC("bool");
+                        } else if (VexStr_equalsC(mname, "sendF64")) {
+                            t.name = VexStr_fromC("f64");
+                        } else if (VexStr_equalsC(mname, "sendRect")) {
+                            t.name = VexStr_fromC("vec4d");
+                        } else if (VexStr_equalsC(mname, "poolPop") || VexStr_equalsC(mname, "release") ||
+                                   VexStr_equalsC(mname, "sendSetF64") || VexStr_equalsC(mname, "sendSetSize") ||
+                                   VexStr_equalsC(mname, "sendClearColor")) {
+                            t.name = VexStr_fromC("fn");
+                        } else {
+                            t.name = VexStr_fromC("u64");
+                        }
                         t.isKnown = true;
                         return t;
                     }
@@ -3423,7 +3454,8 @@ static fn VexCheck_exprLivenessImpl(VexScope *sc, readonly VexExpr *e, bool allo
                      VexStr_equalsC(calName, "Array") ||
                      VexStr_equalsC(calName, "UTF8") ||
                      VexStr_equalsC(calName, "Math") ||
-                     VexStr_equalsC(calName, "Memory"));
+                     VexStr_equalsC(calName, "Memory") ||
+                     VexStr_equalsC(calName, "ObjC"));
                 if (isBuiltinStateless) {
                     fprintf(stderr,
                             "%s:%u:%u: constructor error [CTOR]: class '%.*s' does not allow any constructors\n",

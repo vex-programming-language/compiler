@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
 add_executable(vexc
+    compiler/vex_diag_gen.c
     compiler/vex_lex.c
     compiler/vex_parse.c
     compiler/vex_overseer.c

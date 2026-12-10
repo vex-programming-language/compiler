@@ -38,6 +38,16 @@ typedef struct VexStr {
     bytes  len;
 } VexStr;
 
+static inline VexStr VexStr_fromParts(string data, bytes len)
+{
+    VexStr s;
+    s.data = data ? data : "";
+    s.len = data ? len : 0u;
+    return s;
+}
+
+#include "vex_diag_gen.h"
+
 /**
  * Single heap slab inside a growable VexCompilerArena.
  * @field base   slab bytes
@@ -149,13 +159,13 @@ static inline any VexCompilerArena_alloc(VexCompilerArena *arena, bytes sz)
     }
     VexCompilerSlab *cur = (*arena).head;
     if ((*cur).offset > SIZE_MAX - 15u) {
-        fprintf(stderr, "vexc: compiler arena offset overflow\n");
+        vex_err_internal_compiler_arena_offset_overflow();
         abort();
     }
     bytes aligned = ((*cur).offset + 15u) & ~(bytes) 15u;
     if (aligned > (*cur).cap || sz > (*cur).cap - aligned) {
         if (sz > SIZE_MAX - 64u) {
-            fprintf(stderr, "vexc: compiler arena allocation size overflow (%zu bytes)\n", sz);
+            vex_err_internal_compiler_arena_allocation_size_overflow((bytes)(sz));
             abort();
         }
         bytes nextCap = ((*cur).cap <= SIZE_MAX / 2u) ? ((*cur).cap * 2u) : SIZE_MAX;
@@ -164,7 +174,7 @@ static inline any VexCompilerArena_alloc(VexCompilerArena *arena, bytes sz)
         }
         VexCompilerSlab *fresh = VexCompilerSlab_new(nextCap);
         if (!fresh) {
-            fprintf(stderr, "vexc: compiler arena out of memory (need %zu bytes)\n", sz);
+            vex_err_internal_compiler_arena_out_memory_need((bytes)(sz));
             abort();
         }
         (*fresh).next = cur;
@@ -194,10 +204,11 @@ static inline any VexCompilerArena_grow(VexCompilerArena *arena, any oldPtr, byt
 static inline string VexStr_dupC(VexCompilerArena *arena, VexStr s)
 {
     if (s.len == SIZE_MAX) {
-        fprintf(stderr, "vexc: string length overflow\n");
+        vex_err_internal_string_length_overflow();
         abort();
     }
-    char *buf = (char*) VexCompilerArena_alloc(arena, s.len + 1u);
+
+    char* buf = VexCompilerArena_alloc(arena, s.len + 1u);
     if (!buf) {
         return nullptr;
     }

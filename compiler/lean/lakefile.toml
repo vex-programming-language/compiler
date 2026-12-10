@@ -1,0 +1,6 @@
+name = "vex_doctor"
+version = "0.1.0"
+defaultTargets = ["VexDoctor"]
+
+[[lean_lib]]
+name = "VexDoctor"

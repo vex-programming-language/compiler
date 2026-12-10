@@ -86,8 +86,7 @@ static bool VexLex_scanEscape(string *ioPtr, string end, u32 line, u32 *ioCol, s
     string p = *ioPtr;
     u32 startCol = *ioCol;
     if (p + 1 >= end) {
-        fprintf(stderr, "%s:%u:%u: lexical error [LEX-014]: truncated escape sequence\n",
-                filename, line, startCol);
+        vex_err_lex_014_truncated_escape_sequence(filename, (u32)(line), (u32)(startCol));
         *ioPtr = p + 1;
         *ioCol = *ioCol + 1u;
         return false;
@@ -106,8 +105,7 @@ static bool VexLex_scanEscape(string *ioPtr, string end, u32 line, u32 *ioCol, s
             *ioCol = *ioCol + 4u;
             return true;
         }
-        fprintf(stderr, "%s:%u:%u: lexical error [LEX-014]: invalid hex escape '\\x' (expected 2 hex digits)\n",
-                filename, line, startCol);
+        vex_err_lex_014_invalid_hex_escape_expected_hex(filename, (u32)(line), (u32)(startCol));
         *ioPtr = p + 2;
         *ioCol = *ioCol + 2u;
         return false;
@@ -136,8 +134,7 @@ static bool VexLex_scanEscape(string *ioPtr, string end, u32 line, u32 *ioCol, s
                 *ioCol = *ioCol + (u32) adv;
                 return true;
             }
-            fprintf(stderr, "%s:%u:%u: lexical error [LEX-014]: invalid unicode escape '\\u{...}'\n",
-                    filename, line, startCol);
+            vex_err_lex_014_invalid_unicode_escape(filename, (u32)(line), (u32)(startCol));
             if (q < end && *q == '}') {
                 q = q + 1;
             }
@@ -145,23 +142,21 @@ static bool VexLex_scanEscape(string *ioPtr, string end, u32 line, u32 *ioCol, s
             *ioPtr = q;
             return false;
         }
-        fprintf(stderr, "%s:%u:%u: lexical error [LEX-014]: invalid unicode escape '\\u' (expected '\\u{...}')\n",
-                filename, line, startCol);
+        vex_err_lex_014_invalid_unicode_escape_expected(filename, (u32)(line), (u32)(startCol));
         *ioPtr = p + 2;
         *ioCol = *ioCol + 2u;
         return false;
     }
-    fprintf(stderr, "%s:%u:%u: lexical error [LEX-014]: invalid escape sequence '\\%c'\n",
-            filename, line, startCol, esc);
+    vex_err_lex_014_invalid_escape_sequence(filename, (u32)(line), (u32)(startCol), (char)(esc));
     *ioPtr = p + 2;
     *ioCol = *ioCol + 2u;
     return false;
 }
 
 /**
- * Lexes a complete vex lang source buffer into an arena-backed token list.
- * Enforces LEX-005 (no -> arrow operator), LEX-009, LEX-010, LEX-011,
- * LEX-012, LEX-013 (no // comments), LEX-014, LEX-015, and LEX-016.
+ * Lexes a complete vexlang source buffer into an arena-backed token list.
+ * Enforces LEX-008, LEX-009, LEX-010, LEX-011, LEX-012, LEX-014, LEX-015,
+ * and LEX-016.
  * @param arena    compiler arena
  * @param src      UTF-8 source text buffer
  * @param srcLen   exact byte length of src
@@ -186,8 +181,7 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
         char c = *p;
 
         if (c == '\0') {
-            fprintf(stderr, "%s:%u:%u: lexical error [LEX-011]: embedded NUL byte in source file\n",
-                    filename, line, col);
+            vex_err_lex_011_embedded_nul_byte_source_file(filename, (u32)(line), (u32)(col));
             ok = false;
             p = p + 1;
             col = col + 1u;
@@ -208,15 +202,11 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
         }
 
         if (c == '/' && p + 1 < end && p[1] == '/') {
-            fprintf(stderr, "%s:%u:%u: lexical error [LEX-013]: single-line '//' comments are forbidden in vex lang; use '/* ... */'\n",
-                    filename, line, col);
-            ok = false;
             p = p + 2;
             col = col + 2u;
             while (p < end && *p != '\n') {
                 if (*p == '\0') {
-                    fprintf(stderr, "%s:%u:%u: lexical error [LEX-011]: embedded NUL byte in comment\n",
-                            filename, line, col);
+                    vex_err_lex_011_embedded_nul_byte_comment(filename, (u32)(line), (u32)(col));
                     ok = false;
                 }
                 p = p + 1;
@@ -239,8 +229,7 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
                     break;
                 }
                 if (*p == '\0') {
-                    fprintf(stderr, "%s:%u:%u: lexical error [LEX-011]: embedded NUL byte in block comment\n",
-                            filename, line, col);
+                    vex_err_lex_011_embedded_nul_byte_block_comment(filename, (u32)(line), (u32)(col));
                     ok = false;
                 }
                 if (*p == '\n') {
@@ -252,8 +241,7 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
                 p = p + 1;
             }
             if (!closed) {
-                fprintf(stderr, "%s:%u:%u: lexical error [LEX-010]: unterminated block comment\n",
-                        filename, openLine, openCol);
+                vex_err_lex_010_unterminated_block_comment(filename, (u32)(openLine), (u32)(openCol));
                 ok = false;
             }
             continue;
@@ -280,8 +268,7 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
             } else if (VexLex_matchKw(name, nlen, "override")) {
                 kind = VEX_TOK_DIR_OVERRIDE;
             } else if (nlen == 0u) {
-                fprintf(stderr, "%s:%u:%u: lexical error: expected directive or annotation name after '#'\n",
-                        filename, startLine, startCol);
+                vex_err_lex_012_expected_directive_annotation_name_after(filename, (u32)(startLine), (u32)(startCol));
                 kind = VEX_TOK_ERROR;
                 ok = false;
             }
@@ -296,8 +283,7 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
             col = col + 1u;
             while (p < end && *p != '"' && *p != '\n' && *p != '\r') {
                 if (*p == '\0') {
-                    fprintf(stderr, "%s:%u:%u: lexical error [LEX-011]: embedded NUL byte in string literal\n",
-                            filename, line, col);
+                    vex_err_lex_011_embedded_nul_byte_string_literal(filename, (u32)(line), (u32)(col));
                     ok = false;
                     p = p + 1;
                     col = col + 1u;
@@ -322,8 +308,7 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
                 p = p + 1;
             }
             if (p >= end || *p != '"') {
-                fprintf(stderr, "%s:%u:%u: lexical error [LEX-010]: unterminated string literal\n",
-                        filename, startLine, startCol);
+                vex_err_lex_010_unterminated_string_literal(filename, (u32)(startLine), (u32)(startCol));
                 ok = false;
                 if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_ERROR, start, (bytes) (p - start), startLine, startCol))) {
                     return false;
@@ -345,8 +330,7 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
             bool charBad = false;
             while (p < end && *p != '\'' && *p != '\n' && *p != '\r') {
                 if (*p == '\0') {
-                    fprintf(stderr, "%s:%u:%u: lexical error [LEX-011]: embedded NUL byte in char literal\n",
-                            filename, line, col);
+                    vex_err_lex_011_embedded_nul_byte_char_literal(filename, (u32)(line), (u32)(col));
                     ok = false;
                     charBad = true;
                     p = p + 1;
@@ -380,8 +364,7 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
                 cpCount = cpCount + 1u;
             }
             if (p >= end || *p != '\'') {
-                fprintf(stderr, "%s:%u:%u: lexical error [LEX-010]: unterminated char literal\n",
-                        filename, startLine, startCol);
+                vex_err_lex_010_unterminated_char_literal(filename, (u32)(startLine), (u32)(startCol));
                 ok = false;
                 if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_ERROR, start, (bytes) (p - start), startLine, startCol))) {
                     return false;
@@ -390,14 +373,8 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
             }
             p = p + 1;
             col = col + 1u;
-            if (cpCount == 0u) {
-                fprintf(stderr, "%s:%u:%u: lexical error [LEX-015]: empty character literal '' is forbidden\n",
-                        filename, startLine, startCol);
-                ok = false;
-                charBad = true;
-            } else if (cpCount > 1u) {
-                fprintf(stderr, "%s:%u:%u: lexical error [LEX-015]: character literal must contain exactly one code point (got %u)\n",
-                        filename, startLine, startCol, cpCount);
+            if (cpCount > 1u) {
+                vex_err_lex_015_character_literal_must_contain_exactly(filename, (u32)(startLine), (u32)(startCol), (u32)(cpCount));
                 ok = false;
                 charBad = true;
             }
@@ -565,9 +542,7 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
                 }
             }
             if (badNum) {
-                fprintf(stderr, "%s:%u:%u: lexical error [LEX-009]: %s\n",
-                        filename, startLine, startCol,
-                        badNumMsg ? badNumMsg : "malformed numeric literal");
+                vex_err_lex_009_diag(filename, (u32)(startLine), (u32)(startCol), badNumMsg ? badNumMsg : "malformed numeric literal");
                 ok = false;
             }
             VexTokenKind kind = badNum ? VEX_TOK_ERROR : (isFloat ? VEX_TOK_FLOAT : VEX_TOK_INT);
@@ -583,43 +558,18 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
                 col = col + 1u;
             }
             bytes len = (bytes) (p - start);
-            if (len >= 2u && start[0] == '_' && start[1] == '_') {
-                fprintf(stderr, "%s:%u:%u: lexical error [LEX-002]: double-underscore identifier '%.*s' is reserved in vex lang\n",
-                        filename, startLine, startCol, (i32) len, start);
-                ok = false;
-            } else if (VexLex_matchKw(start, len, "nullptr")) {
-                fprintf(stderr, "%s:%u:%u: lexical error [LEX-006]: 'nullptr' is forbidden in vex lang; use 'null'\n",
-                        filename, startLine, startCol);
-                ok = false;
-            } else if (VexLex_matchKw(start, len, "alignof") || VexLex_matchKw(start, len, "asm")) {
-                fprintf(stderr, "%s:%u:%u: lexical error [LEX-007]: '%.*s' is removed in vex lang\n",
-                        filename, startLine, startCol, (i32) len, start);
-                ok = false;
-            } else if (VexLex_matchKw(start, len, "public") ||
-                       VexLex_matchKw(start, len, "interface") ||
-                       VexLex_matchKw(start, len, "inherits") ||
-                       VexLex_matchKw(start, len, "annotation") ||
-                       VexLex_matchKw(start, len, "do") ||
-                       VexLex_matchKw(start, len, "sizeof") ||
-                       VexLex_matchKw(start, len, "push_context")) {
-                fprintf(stderr, "%s:%u:%u: lexical error [LEX-008]: '%.*s' keyword is removed in vex lang\n",
-                        filename, startLine, startCol, (i32) len, start);
+            if (VexLex_matchKw(start, len, "public") ||
+                VexLex_matchKw(start, len, "interface") ||
+                VexLex_matchKw(start, len, "inherits") ||
+                VexLex_matchKw(start, len, "annotation") ||
+                VexLex_matchKw(start, len, "do") ||
+                VexLex_matchKw(start, len, "sizeof") ||
+                VexLex_matchKw(start, len, "push_context")) {
+                vex_err_lex_008_keyword_removed_vex_lang(filename, (u32)(startLine), (u32)(startCol), VexStr_fromParts(start, (bytes)((i32) len)));
                 ok = false;
             }
             VexTokenKind kind = VexLex_classifyIdent(start, len);
             if (!VexLex_push(arena, out, VexLex_makeToken(kind, start, len, startLine, startCol))) {
-                return false;
-            }
-            continue;
-        }
-
-        if (c == '-' && p[1] == '>') {
-            fprintf(stderr, "%s:%u:%u: lexical error [LEX-005]: arrow operator '->' is forbidden in vex lang\n",
-                    filename, startLine, startCol);
-            ok = false;
-            p = p + 2;
-            col = col + 2u;
-            if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_ERROR, start, 2u, startLine, startCol))) {
                 return false;
             }
             continue;
@@ -718,11 +668,9 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
             case '>': single = VEX_TOK_GT; break;
             default:
                 if ((unsigned char) c >= 128u) {
-                    fprintf(stderr, "%s:%u:%u: lexical error [LEX-016]: non-ASCII byte (0x%02X) outside string/comment; identifiers must use ASCII [A-Za-z_][A-Za-z0-9_]*\n",
-                            filename, startLine, startCol, (unsigned int) (unsigned char) c);
+                    vex_err_lex_016_non_ascii_byte_0x_outside(filename, (u32)(startLine), (u32)(startCol), (u32)((unsigned int) (unsigned char) c));
                 } else {
-                    fprintf(stderr, "%s:%u:%u: lexical error [LEX-012]: unexpected character '%c' (identifiers may only use ASCII letters, digits, and '_')\n",
-                            filename, startLine, startCol, c);
+                    vex_err_lex_012_unexpected_character_identifiers_may_only(filename, (u32)(startLine), (u32)(startCol), (char)(c));
                 }
                 ok = false;
                 break;

@@ -1,6 +1,10 @@
 #include "vex_os_shim.h"
 
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -26,6 +30,23 @@ fn vex_os_arena_reset(u64 raw)
     if (raw != 0u) {
         vex_arena_reset((VexArena*) (uintptr_t) raw);
     }
+}
+
+u64 vex_os_arena_push(u64 raw)
+{
+    if (raw == 0u) {
+        return (u64) (uintptr_t) vex_ctx_arena();
+    }
+    VexContext prev = vex_ctx_push((VexArena*) (uintptr_t) raw);
+    return (u64) (uintptr_t) prev.arena;
+}
+
+fn vex_os_arena_pop(u64 prevRaw)
+{
+    VexContext prev;
+    prev.arena = (VexArena*) (uintptr_t) prevRaw;
+    prev.temp = vex_ctx_temp();
+    vex_ctx_pop(prev);
 }
 
 bytes vex_os_arena_active_bytes(u64 raw)
@@ -115,7 +136,7 @@ i32 vex_os_file_open(string path, i32 mode)
     return (i32) open(path, flags, 0644);
 }
 
-i64 vex_os_file_read(i32 fd, VexChars buf, bytes maxBytes)
+i64 vex_os_file_read(i32 fd, VexSlice_utf8 buf, bytes maxBytes)
 {
     if (fd < 0 || !buf.ptr || maxBytes == 0u) {
         return -1;
@@ -138,13 +159,134 @@ i64 vex_os_file_write_str(i32 fd, string data, bytes len)
     return (i64) n;
 }
 
-i64 vex_os_file_write_chars(i32 fd, VexChars data)
+i64 vex_os_file_read_u8(i32 fd, VexSlice_u8 buf, bytes maxBytes)
+{
+    if (fd < 0 || !buf.ptr || maxBytes == 0u) {
+        return -1;
+    }
+    bytes cap = maxBytes < buf.len ? maxBytes : buf.len;
+    ssize_t n = read((int) fd, buf.ptr, cap);
+    if (n < 0) {
+        return -1;
+    }
+    return (i64) n;
+}
+
+i64 vex_os_file_pread_u8(i32 fd, VexSlice_u8 buf, bytes maxBytes, i64 offset)
+{
+    if (fd < 0 || !buf.ptr || maxBytes == 0u || offset < 0) {
+        return -1;
+    }
+    bytes cap = maxBytes < buf.len ? maxBytes : buf.len;
+    ssize_t n = pread((int) fd, buf.ptr, cap, (off_t) offset);
+    if (n < 0) {
+        return -1;
+    }
+    return (i64) n;
+}
+
+i64 vex_os_file_write_utf8(i32 fd, VexSlice_utf8 data)
 {
     if (fd < 0 || !data.ptr) {
         return -1;
     }
     ssize_t n = write((int) fd, data.ptr, data.len);
     return (i64) n;
+}
+
+i64 vex_os_file_write_u8(i32 fd, VexSlice_u8 data)
+{
+    if (fd < 0 || (!data.ptr && data.len > 0u)) {
+        return -1;
+    }
+    if (data.len == 0u) {
+        return 0;
+    }
+    ssize_t n = write((int) fd, data.ptr, data.len);
+    return (i64) n;
+}
+
+i64 vex_os_file_pwrite_u8(i32 fd, VexSlice_u8 data, i64 offset)
+{
+    if (fd < 0 || (!data.ptr && data.len > 0u) || offset < 0) {
+        return -1;
+    }
+    if (data.len == 0u) {
+        return 0;
+    }
+    ssize_t n = pwrite((int) fd, data.ptr, data.len, (off_t) offset);
+    return (i64) n;
+}
+
+VexSlice_u8 vex_os_file_read_all_u8(string path)
+{
+    VexSlice_u8 empty = { nullptr, 0u };
+    if (!path) {
+        return empty;
+    }
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return empty;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 0) {
+        close(fd);
+        return empty;
+    }
+    bytes sz = (bytes) st.st_size;
+    if (sz == 0u) {
+        close(fd);
+        return empty;
+    }
+    u8 *buf = (u8*) vex_arena_alloc(vex_ctx_arena(), 0x5538ULL, sz, nullptr);
+    if (!buf) {
+        close(fd);
+        return empty;
+    }
+    bytes total = 0u;
+    while (total < sz) {
+        ssize_t n = read(fd, buf + total, sz - total);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            close(fd);
+            return empty;
+        }
+        if (n == 0) {
+            break;
+        }
+        total = total + (bytes) n;
+    }
+    close(fd);
+    VexSlice_u8 out = { buf, total };
+    return out;
+}
+
+bool vex_os_file_write_all_u8(string path, VexSlice_u8 data)
+{
+    if (!path || (!data.ptr && data.len > 0u)) {
+        return false;
+    }
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) {
+        return false;
+    }
+    bytes total = 0u;
+    while (total < data.len) {
+        ssize_t n = write(fd, data.ptr + total, data.len - total);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            close(fd);
+            return false;
+        }
+        total = total + (bytes) n;
+    }
+    bool synced = (fsync(fd) == 0);
+    close(fd);
+    return synced;
 }
 
 i64 vex_os_file_seek(i32 fd, i64 offset, i32 whence)
@@ -154,6 +296,51 @@ i64 vex_os_file_seek(i32 fd, i64 offset, i32 whence)
     }
     off_t r = lseek((int) fd, (off_t) offset, (int) whence);
     return (i64) r;
+}
+
+bool vex_os_file_sync(i32 fd)
+{
+    if (fd < 0) {
+        return false;
+    }
+    return fsync((int) fd) == 0;
+}
+
+bool vex_os_file_truncate(i32 fd, i64 size)
+{
+    if (fd < 0 || size < 0) {
+        return false;
+    }
+    return ftruncate((int) fd, (off_t) size) == 0;
+}
+
+bool vex_os_file_lock(i32 fd, bool nonBlocking)
+{
+    if (fd < 0) {
+        return false;
+    }
+    int op = LOCK_EX | (nonBlocking ? LOCK_NB : 0);
+    return flock((int) fd, op) == 0;
+}
+
+bool vex_os_file_unlock(i32 fd)
+{
+    if (fd < 0) {
+        return false;
+    }
+    return flock((int) fd, LOCK_UN) == 0;
+}
+
+u64 vex_os_file_fd_inode(i32 fd)
+{
+    if (fd < 0) {
+        return 0u;
+    }
+    struct stat st;
+    if (fstat((int) fd, &st) != 0) {
+        return 0u;
+    }
+    return (u64) st.st_ino;
 }
 
 i64 vex_os_file_size(string path)
@@ -184,11 +371,189 @@ bool vex_os_file_remove(string path)
     return unlink(path) == 0;
 }
 
+bool vex_os_file_rename(string from, string to)
+{
+    if (!from || !to) {
+        return false;
+    }
+    return rename(from, to) == 0;
+}
+
+bool vex_os_file_copy(string from, string to)
+{
+    if (!from || !to) {
+        return false;
+    }
+    int src = open(from, O_RDONLY);
+    if (src < 0) {
+        return false;
+    }
+    int dst = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (dst < 0) {
+        close(src);
+        return false;
+    }
+    u8 chunk[8192];
+    bool ok = true;
+    while (ok) {
+        ssize_t r = read(src, chunk, sizeof(chunk));
+        if (r < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            ok = false;
+            break;
+        }
+        if (r == 0) {
+            break;
+        }
+        bytes off = 0u;
+        bytes rbytes = (bytes) r;
+        while (off < rbytes) {
+            ssize_t w = write(dst, chunk + off, rbytes - off);
+            if (w < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                ok = false;
+                break;
+            }
+            off = off + (bytes) w;
+        }
+    }
+    if (ok) {
+        ok = (fsync(dst) == 0);
+    }
+    close(dst);
+    close(src);
+    return ok;
+}
+
+u64 vex_os_file_inode(string path)
+{
+    if (!path) {
+        return 0u;
+    }
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        return 0u;
+    }
+    return (u64) st.st_ino;
+}
+
 fn vex_os_file_close(i32 fd)
 {
     if (fd >= 0) {
         close((int) fd);
     }
+}
+
+bool vex_os_dir_exists(string path)
+{
+    if (!path || path[0] == '\0') {
+        return false;
+    }
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        return false;
+    }
+    return S_ISDIR(st.st_mode);
+}
+
+bool vex_os_dir_create(string path)
+{
+    if (!path || path[0] == '\0') {
+        return false;
+    }
+    if (mkdir(path, 0755) == 0) {
+        return true;
+    }
+    return errno == EEXIST && vex_os_dir_exists(path);
+}
+
+bool vex_os_dir_create_all(string path)
+{
+    if (!path || path[0] == '\0') {
+        return false;
+    }
+    bytes len = strlen(path);
+    if (len >= 4096u) {
+        return false;
+    }
+    char buf[4096];
+    memcpy(buf, path, len + 1u);
+    for (bytes i = 1u; i < len; i++) {
+        if (buf[i] == '/' || buf[i] == '\\') {
+            char saved = buf[i];
+            buf[i] = '\0';
+            if (mkdir(buf, 0755) != 0 && errno != EEXIST) {
+                return false;
+            }
+            buf[i] = saved;
+        }
+    }
+    if (mkdir(buf, 0755) != 0 && errno != EEXIST) {
+        return false;
+    }
+    return vex_os_dir_exists(buf);
+}
+
+bool vex_os_dir_remove(string path)
+{
+    if (!path || path[0] == '\0') {
+        return false;
+    }
+    return rmdir(path) == 0;
+}
+
+VexSlice_string vex_os_dir_list(string path)
+{
+    VexSlice_string empty = { nullptr, 0u };
+    if (!path || path[0] == '\0') {
+        return empty;
+    }
+    DIR *d = opendir(path);
+    if (!d) {
+        return empty;
+    }
+    bytes count = 0u;
+    struct dirent *ent = readdir(d);
+    while (ent) {
+        string name = (*ent).d_name;
+        if (!(name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))) {
+            count = count + 1u;
+        }
+        ent = readdir(d);
+    }
+    if (count == 0u) {
+        closedir(d);
+        return empty;
+    }
+    rewinddir(d);
+    VexArena *arena = vex_ctx_arena();
+    string *items = (string*) vex_arena_alloc(arena, 0x5354ULL, count * sizeof(string), nullptr);
+    if (!items) {
+        closedir(d);
+        return empty;
+    }
+    bytes idx = 0u;
+    ent = readdir(d);
+    while (ent && idx < count) {
+        string name = (*ent).d_name;
+        if (!(name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))) {
+            bytes nlen = strlen(name);
+            char *copy = (char*) vex_arena_alloc(arena, 0x5354ULL, nlen + 1u, nullptr);
+            if (copy) {
+                memcpy(copy, name, nlen + 1u);
+                items[idx] = copy;
+                idx = idx + 1u;
+            }
+        }
+        ent = readdir(d);
+    }
+    closedir(d);
+    VexSlice_string out = { items, idx };
+    return out;
 }
 
 i32 vex_os_platform_id(void)

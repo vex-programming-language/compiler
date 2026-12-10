@@ -1,14 +1,14 @@
-# vex lang File, Directory, & Package Rules (v1.1)
+# vex lang File, Directory, & Package Rules (v0)
 
 ## 1. One Class Per File (`NAME-001`, `NAME-002`)
 
-- Every `.vex` source file must declare **exactly one** top-level `class`.
+- Every `.vex` source file must declare **exactly one** top-level `class` (or `abstract class`).
 - The `.vex` extension must be lowercase (`.vex`, never `.VEX` or `.Vex`).
 - The top-level `class` name must match the filename stem **case-sensitively**:
   - Valid: `Annotation.vex` containing `class Annotation`
   - Invalid: `annotation.vex` containing `class Annotation` -> `[NAME]` error
   - Invalid: `BadCase.vex` containing `class badCase` -> `[NAME]` error
-- Multiple top-level classes in one file are forbidden. Helper structs/enums/annotations belong inside their owning `class`.
+- Multiple top-level classes in one file are forbidden (nested classes use `Outer::Inner` and live inside `Outer.vex`).
 
 ## 2. Directory Collision Ban (`NAME-003`)
 
@@ -20,15 +20,24 @@
 
 - `#package` must appear at the top of the file before any `#import` or `class`.
 - The `#package` path must match the file's directory path relative to the project root (or stdlib root):
-  - `core/annotation/Annotation.vex` -> `#package core.annotation`
-  - `core/reactive/Reactive.vex` -> `#package core.reactive`
+  - `core/lang/Annotation.vex` -> `#package core.lang`
+  - `core/structures/ArrayList.vex` -> `#package core.structures`
   - `app/ui/Button.vex` -> `#package app.ui`
 - Every `#package` segment must match `^[a-z][a-z0-9_]*$` (lowercase only, no leading digits or hyphens).
 
-## 4. `#import` & Annotation Disambiguation (`PKG-003`)
+## 4. `#import` Resolution & Errors (`PKG-003`, `CLASS-001`)
 
-- `#import a.b.c.ClassName` resolves to `<root>/a/b/c/ClassName.vex` (checking project root first, then `-L` package roots such as `core/`).
+- `#import a.b.c.ClassName` resolves to `<root>/a/b/c/ClassName.vex` (checking local/project root first, then `-L` package roots such as `core/`).
+- Nested classes are imported via `::` (`#import a.b.c.Outer::Inner`).
 - Wildcard imports (`#import a.b.*`) are forbidden -- every imported class must be named explicitly so dependencies stay greppable.
 - Duplicate `#import` lines for the same class are rejected.
-- Importing a class that contains an `annotation { ... }` block brings its `#annotationName(...)` directives into scope.
-- If two imported classes declare an annotation with the same name, unqualified `#name(...)` is a compile error (`[ANNOT]`); callers must qualify it as `#ClassName.name(...)`.
+- Import cycles (`A -> B -> A`) are rejected (`[IMPORT-CYCLE]`).
+- Missing `#import` targets or unknown class names fail with `[IMPORT]` / `[CLASS]` (class not found).
+- Importing an `Annotation`-bearing class brings its `#annotationName(...)` directives into scope; name collisions require `#ClassName.annotationName(...)` (`[ANNOT]`).
+
+## 5. CLI Entry Convention (`vexlang run FileName.main`)
+
+- Use the `vexlang` CLI driver (`tools/vexlang`) from any project directory:
+  - `cd path && vexlang run FileName.main` resolves `FileName.vex` (or `FileName.main.vex`), resolves transitive `#import` dependencies and `core/shim/*.c|.m` + frameworks automatically, builds into `.vexbuild/<FileName>/`, and executes `main()`.
+  - `vexlang build FileName.main [-o <bin>]` builds an executable or static archive (`--lib`).
+  - `vexlang export FileName.main [-o <dir>]` exports a standalone `c23/` bundle + compiled binary.

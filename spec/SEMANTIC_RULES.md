@@ -1,53 +1,50 @@
-# vex lang Semantic, Memory, & Control-Flow Rules (v1.1)
+# vex lang Semantic, Memory, & Control-Flow Rules (v0)
 
-## 1. `final` Qualifier Rules (`FINAL-001` .. `FINAL-003`)
+## 1. Visibility, `#final`, & `u32` Default (`VIS-001`, `FINAL-001`, `TYPE-001`)
 
-`final` replaces `const` and `readonly` across the entire language:
+- **Public by default:** `public` is removed (`[LEX-008]`). Declarations are public unless marked `internal` (same `#package`) or `private` (same class/file). Cross-package `internal` or external `private` access fails with `[VIS]`.
+- **Effectively final + `#final`:** `vexc` infers finality for locals/parameters that are never reassigned. Attach `#final` explicitly to lock locals, parameters, fields, or methods (`[FINAL]`).
+- **`u32` default integer rule (`TYPE-001`):** Use `u32` as the default integer type for all non-negative counts, indices, lengths, capacities, loops, and return values to prevent sign-flipping bugs. Reserve `i32` / `i64` for genuinely negative numbers and OS exit codes (`i32 main(string... args)`).
 
-- `final class Name { ... }` cannot be inherited by any other class (`[FINAL]`).
-- `final fn work(self)` (or `final u32 calc(self)`) cannot be overridden with `#override` in any subclass (`[FINAL]`).
-- `final u32 x = 5;` cannot be reassigned (`=`) or mutated (`++`, `--`, `+=`, `-=`, `^=`, etc.) after initialization (`[FINAL]`).
-- `public final T field` in `struct {}` generates a public getter only -- no setter is generated, and external writes are rejected.
+## 2. `atomic` Concurrency Rules (`ATOMIC-001`)
 
-## 2. `atomic` Qualifier Rules (`ATOMIC-001`, `ATOMIC-002`)
-
-`atomic` replaces `volatile` and C11 `_Atomic`:
-
-- Initializing or assigning a non-atomic expression into an `atomic` variable requires an explicit `(atomic)` cast:
+- Reading an `atomic` variable or field into a non-atomic expression performs a cached acquire load (`atomic_load_explicit(..., memory_order_acquire)`).
+- Writing a non-atomic expression into an `atomic` slot requires an explicit `(atomic)` cast (`[ATOMIC]`):
   - Valid: `x = (atomic) (nonAtomic + 33);`
-  - Invalid: `x = nonAtomic + 33;` -> `[ATOMIC]` error
-- Compound operations (`x++`, `x--`, `x += n`, `x -= n`) on an `atomic` binding are allowed directly and **must** emit real atomic RMW instructions (`atomic_fetch_add`, `atomic_fetch_sub`).
+  - Invalid: `x = nonAtomic + 33;` -> `[ATOMIC]`
+- `x++`, `x--`, `++x`, `--x`, `x += n`, `x -= n` on `atomic` slots emit true atomic RMW instructions.
 
-## 3. Native `re` Memory, `context`, Block Pointers, & Lifetimes (`LIFE-001` .. `LIFE-004`)
+## 3. Compiler-Internal `re` Arenas, `utf8[]`, `T[]`, & Lifetimes (`LIFE-001` .. `LIFE-004`)
 
-- **Pool -> Arena -> 16-byte Handle:** `VexPool` allocates OS pages (`16 KiB` on Apple Silicon, `4 KiB` elsewhere) via `mmap` / `VirtualAlloc`, 32-byte payload alignment, 32-byte negative `VexMemoryHeader`, and 16-byte class handles `{ u64 id; ClassData *ptr; }`.
-- **Jai-style `context`:** Every thread carries `context.arena` and `context.temp`. `Class(...)` allocates in `context.arena`; `push_context (arenaExpr) { ... }` temporarily swaps `context.arena` for the scope (restoring on normal exit, `return`, `break`, and `continue`).
-- **No raw array pointers or fixed `T[N]` types (`LIFE-003`):** Use postfix `T[]` typed block pointers (`{ T *ptr; bytes len; }`, instantiated via `T[n]` and cleared via `{}`) or `chars` (`{ utf8 *ptr; bytes len; }`, instantiated via `chars(n)`). Both `T[]` and `chars` are freed via `deconstruct(x)`.
-- **Universal typed `deconstruct(obj)` (`LIFE-004`):**
+- **Compiler-internal `re` arenas:** Arenas (`VexArena`, `16 KiB` pages on Apple Silicon, `4 KiB` elsewhere, 32-byte payload alignment, 32-byte `VexMemoryHeader`) live inside `vex_runtime.c`. There is no user-facing `push_context` or `context` boilerplate.
+- **Text & slices (`utf8[]` vs `string`):**
+  - `utf8` is an 8-bit UTF-8 code unit; `utf8[]` is a mutable UTF-8 slice backed by `core.lang.UTF8`.
+  - `string` is an immutable UTF-8 view (`s.len`, `s[i]`, `s[first, last]`, `String.sub(s, start, end)`, `String(utf8[] buf)`).
+- **No raw array pointers or fixed `T[N]` types (`LIFE-003`):** Use `T[]` (`T[n]`, cleared via `{}`, copied via `Array.copy(src)`).
+- **Universal `deconstruct(obj)` (`LIFE-004`):**
   - Custom `deconstruct(self)` declarations are forbidden; classes owning OS resources define `close(self)`, which `deconstruct(obj)` invokes automatically before poisoning the block.
-  - `deconstruct(x)` accepts class handles only (`[LIFE]` error on primitives/slices/enums).
-  - Referencing a variable or alias after `deconstruct(x)` (including across loop back-edges) is `[UAF]`.
-  - Calling `deconstruct(x)` twice without reinitializing via `x = Class(...)` is `[DOUBLE-FREE]`.
-- **Nullability (`NULL-001`):** Use `#notnull` on parameters/returns; literal `null` or provably-null dereferences fail at compile time (`[NULL]`).
+  - `deconstruct(x)` accepts class handles or `T[]` blocks only (`[LIFE]` on primitives/null).
+  - Use after `deconstruct(x)` (including aliases, loop back-edges, and unreturned branches) is `[UAF]`.
+  - Double `deconstruct(x)` without reconstruction is `[DOUBLE-FREE]`.
+- **Nullability (`NULL-001`):** Use `#notnull` on parameters/returns; literal `null` or provably-null dereferences fail with `[NULL]`.
 
-## 4. Control Flow & Operator Rules (`CTRL-001` .. `CTRL-003`)
+## 4. Inheritance, `Enum`, & `Annotation` (`INHERIT-001`, `ANNOT-001`)
 
-- **Conditionals & loops:** `if/else`, ternary `?:`, `while`, `do-while`, `for (init; cond; step)`, `for (T x : sliceOrRange)`, `break` / `continue` (`[CTRL]`).
-- **Exhaustive nested `switch` (`CTRL-001`, `CTRL-002`):** no implicit fallthrough; enum switches without `default` must cover every variant (`[SWITCH]`).
-- **Operators:** `**` is power (`2 ** 10`); `^` is bitwise XOR (`^=` XOR-assign); `a[first, last]` views sub-ranges of `string`, `chars`, and `T[]`; `Array.copy(src)` copies `T[]` or `chars` with inferred `T`.
-- **Arrowless lambdas:** `(Type param) { ... }` lowers to plain static C function pointers (`LAMBDA-001`).
+- **Sealed by default:** Concrete `class Name {}` cannot be inherited (`[INHERIT]`). Only `abstract class Base {}` can be inherited in a single acyclic downward chain (`[CYCLE]`, `[ABSTRACT]`). Subclass `struct {}` blocks inherit parent fields automatically.
+- **`Enum` as a class:** Static `Enum` members inside a class (`Enum RED = 1;`) accessed as `Class.RED`, with exhaustive `switch` checking (`[SWITCH]`).
+- **`Annotation` as a class:** Static `Annotation` members (`Annotation #pragma(string... comment);`).
 
-## 5. Hard Static FFI, `intrinsic`, Inline `asm`, & Diagnostics (`FFI-001`, `INTR-001`, `ASM-001`, `HOT-001`)
+## 5. Lookup, Resolution, & Call Errors (`CLASS-001`, `METHOD-001`, `FIELD-001`, `IDENT-001`, `ARG-001`)
 
-- `extern "header.h" { ... }` binds hard static C-ABI functions.
-- `#native` + `intrinsic` declares runtime/compiler intrinsics.
-- `asm(...)` lowers to `__asm__ volatile (...)`.
-- `#hotcode` methods statically forbid allocations (`Class(...)`, `chars` literal) and `Console.print` / `Console.throw` (`[HOT]`).
-- `System.crash(...)` emits a zero-alloc stderr dump (`FATAL`, location, message, `tip:`, backtrace) and calls `abort()` (`SIGABRT`) -- zero null-deref UB.
+- **Class not found (`[CLASS]` / `[IMPORT]`):** Unknown or unimported class/type reference.
+- **Method not found (`[METHOD]`):** Calling a missing or wrongly-cased method on a class or instance (`obj.missing()`, `Console.Print(...)`).
+- **Field not found (`[FIELD]`):** Reading/writing a missing or wrongly-cased field on `self` or an object.
+- **Undeclared identifier (`[IDENT]`):** Using an undeclared local, parameter, or constant.
+- **Arguments & varargs (`[ARG]` / `[VARARGS]` / `[OVERLOAD]`):** Mismatched arity/types, `T...` not in trailing position, or ambiguous overloads.
 
-## 6. Build Profiles, Casts, & Equality (`SAFE-001`, `INIT-001`, `CAST-001`, `EQ-001`)
+## 6. Control Flow, Blocks, & Safety (`CTRL-001`, `CTRL-002`, `RETURN-001`, `BLOCK-001`, `SAFE-001`)
 
-- **`--debug` vs `-O2`:** `--debug` checks integer overflow, div-by-zero, handle liveness, and `T[]`/`chars` bounds; `-O2` strips checks.
-- **Zero-init (`INIT-001`):** uninitialized locals and fixed arrays zero-initialize.
-- **Truncating casts (`CAST-001`):** numeric conversions require `(T) expr` and truncate (`(i32) 2.7 == 2`); `string` and `chars` are distinct types.
-- **Equality (`EQ-001`):** `==`/`!=` work on primitives (`string` by UTF-8 content) and `null` checks; class-to-class `==` is rejected in favor of `Class.equals(a, b)`.
+- **Loops & `switch`:** `while (cond)`, four `for` forms (`for (cond)`, `for (T x : arr)`, `for (init; cond; update)`, `for (init1, init2; cond; update)`), and exit-required `for (;;)` (`[INFINITE-LOOP]` if no reachable non-final exit). `switch` has zero implicit fallthrough and checks `Enum` exhaustiveness (`[SWITCH]`).
+- **Blocks & returns:** No empty method/lambda bodies (`[EMPTY]`), no bare `{}` blocks (`[BLOCK]`), all paths in non-`fn` functions must return (`[RETURN]`), and unconditional self-recursion is rejected (`[RECURSION]`).
+- **Call-only `(fn)` discard (`DISCARD-001`):** `(fn) call()` discards a return value; rejected on variables (`[DISCARD]`).
+- **Always-on runtime traps (including `-O2`):** Bounds checks, div/mod-by-zero, handle liveness (`if (obj)` traps on freed handles), and `(Class) anyVar` unboxing (`TYPE_FAULT`).

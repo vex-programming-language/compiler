@@ -1,105 +1,65 @@
-# vex lang Specification (v1.1)
+# vex lang Specification (v0 -- Frozen 23-Keyword Surface)
 
-**vex lang** (`.vex`) is a systems language transpiled 1-to-1 to C23 (`.h` + `.c` pairs with `#line` directives). It keeps flat structs, 16-byte generational handles, hard static C ABI, and zero hidden GC while removing manual headers, `__` macro noise, `->` pointer syntax, raw ambiguous array pointers, and manual `malloc`/`free` boilerplate.
+**vex lang** (`.vex`) is a zero-GC systems language transpiled 1-to-1 to C23 (`.h` + `.c` pairs with `#line` directives). The language stays at **v0** until `vexc` self-hosts (`v1`), and the **language syntax itself never goes to v2** -- only the compiler (`vexc`) and core libraries evolve.
 
-## 1. Files, Packages, and Case-Sensitive Naming
+All memory arenas (`re`) live **inside the compiler and runtime**. Every `construct(...)` allocates automatically from the runtime arena, and `deconstruct(obj)` invokes `close(self)` (if present) and frees safely with zero manual `malloc`/`free` or arena-pushing boilerplate.
+
+## 1. The 23 Reserved Words
+
+On Go's counting rule (excluding `true`, `false`, `null`), `vex` has **20 grammar keywords**:
+
+- **Types & structure (3):** `class`, `abstract`, `struct`
+- **Visibility & concurrency (3):** `internal`, `private`, `atomic`
+- **Lifecycle & FFI (3):** `construct`, `deconstruct`, `extern`
+- **Functions & literals (5):** `self`, `return`, `true`, `false`, `null`
+- **Control flow (9):** `if`, `else`, `while`, `for`, `switch`, `case`, `default`, `break`, `continue`
+
+`fn` is a first-class primitive type (void return and function value type). Compiler directives (`#package`, `#import`, `#override`, `#native`) and internal `intrinsic` are not user keywords. Removed keywords (`public`, `interface`, `inherits`, `final`, `enum`, `annotation`, `do`, `sizeof`, `push_context`) are rejected with `[LEX-008]`.
+
+## 2. Files, Packages, and Case-Sensitive Naming
 
 - Every `.vex` file defines one top-level `class` whose name matches the filename **case-sensitively** (`Annotation.vex` -> `class Annotation`).
-- `#package a.b.c` follows the directory structure relative to the package root (`core/annotation/Annotation.vex` -> `#package core.annotation`, `core/math/FastMath.vex` -> `#package core.math`).
-- `#import a.b.c.ClassName` resolves directly against the project root and `-L` package roots (`core/`, `vexspoke/`, etc.).
+- `#package a.b.c` matches the directory structure relative to the package root.
+- `#import a.b.c.ClassName` (and `#import a.b.c.Outer::Inner::Deep` for nested classes) must form an acyclic graph (`[IMPORT-CYCLE]`).
 
-## 2. Primitive Types & Typed Block Pointers
+## 3. Primitive Types, Numeric Separators, & Typed Block Pointers
 
-- **Integers:** `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`, `bytes` (platform size/length).
-- **Floats:** `b16` (bfloat16, distinct from IEEE-754 half), `f16`, `f32`, `f64`.
-- **Text, Slices, & Logical:**
-  - `bool`, `utf8` (single UTF-8 byte/code unit).
-  - `string`: immutable UTF-8 NUL-terminated text view (`const char *`), supporting `.len`, indexing `s[i]`, sub-slicing `s[first, last]`, and content equality `==`/`!=`.
-  - `chars`: **distinct** mutable UTF-8 byte slice (`{ utf8 *ptr; bytes len; }`). Initializing `chars c = "abcdefg";` allocates `len + 1` bytes in `context.arena`, copies the literal + trailing NUL, and supports `c.len`, `c[i]`, `c[i] = 'X'`, and `c[first, last]`. `string` and `chars` are distinct types (`Chars.toString(c)` / `Chars.fromString(s)`).
-  - `T[]`: typed block pointer (`{ T *ptr; bytes len; }`) instantiated via `T[n]` (e.g. `i32[] t = i32[43];`), cleared with `{}` (`t = {};`), copied via `Array.copy(t[first, last])`, freed with `deconstruct(t);`, with `.len`, `t[i]`, `t[first, last]`, and `for (T x : t)` iteration.
-- **Dynamic & Empty:**
-  - `any`: tagged runtime value carrying its `VexClass` descriptor; `Class.of(val)` returns its `Class`, or `null` if naked/untyped.
-  - `null`: null reference value (paired with `#notnull` annotation; no `T?`/`??` syntax).
-  - `fn`: void return type on functions.
-  - `(discard)`: explicitly discards an unused function call return value only (e.g. `(discard) Math.sinf(x);`); applying `(discard)` to variables or objects is a compile error (`[DISCARD]`).
+- **Integers (`u32` default):** `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`, `bytes`. **Use `u32` as the default integer type** for all non-negative counts, indices, lengths, capacities, loops, and return values to prevent sign-flipping bugs; reserve `i32` / `i64` for genuinely negative numbers and OS exit codes (`i32 main(string... args)`).
+- **Floats:** `b16`, `f16`, `f32`, `f64`.
+- **Numeric `_` separators & suffixes:** Decimal, hex, binary, and float literals accept `_` digit separators (`1_000_000`, `0xFF_FF`, `0b1010_0101`, `3.14_159`). Hyphen separators (`1-000`), C/Java integer suffixes (`1000L`, `1000u`, `1000UL`), and float suffixes on bare integers (`1000f`) are rejected (`[LEX-009]`). Broken string/char literals (`"hello`, `''`, `'ab'`) and non-ASCII smart quotes (U+201C/U+201D) are rejected (`[LEX-010]`, `[LEX-011]`).
+- **Text & Slices:** `bool`, `utf8` (8-bit UTF-8 code unit), `utf8[]` (mutable UTF-8 buffer with `UTF8` utility class), `string` (immutable UTF-8 view with `.len`, `s[i]`, `s[first, last]`, `String.sub(s, start, end)`, `String(utf8[] buf)` cloning constructor, `==`/`!=`), `T[]` (typed block pointer instantiated via `T[n]`, cleared with `{}`, copied via `Array.copy(...)`, freed via `deconstruct(t)`).
+- **Dynamic, Function, & Sizing:** `any`, `null` (paired with `#notnull`), `fn` (void return / function value primitive), `(fn) call()` (explicitly discards a function call return value; rejected on variables with `[DISCARD]`), and `Object.size(T)` / `Object.size(expr)` returning `bytes`.
+- **First-Class SIMD:** `vec2f..vec4f`, `vec2d..vec4d`, `vec2i..vec4i`, `vec2u..vec4u`, `mat2f..mat4f`, `mat2d..mat4d`.
 
-## 3. First-Class SIMD Vector & Matrix Primitives
+## 4. Qualifiers, Immutability, Atomics, & Visibility
 
-Lowered directly to native hardware SIMD vector extensions (NEON on Apple Silicon, AVX2/SSE on x86_64) with `+ - * /`, lane indexing, and swizzles:
+- **Effectively final + `#final`:** The compiler automatically infers finality for variables that are never reassigned. Attach `#final` (an `Annotation`) to locals, parameters, fields, or methods for explicit compile-time immutability (`[FINAL]`).
+- **`atomic`:** Reading an `atomic` variable or field into a non-atomic expression automatically performs a cached acquire load (`atomic_load_explicit(..., memory_order_acquire)`). Writing a non-atomic value into an `atomic` slot requires an explicit `(atomic)` cast (`[ATOMIC]`). Prefix/postfix `++` and `--` plus `+=` / `-=` on `atomic` slots lower to atomic RMW instructions.
+- **Visibility:** Everything is **public by default** (`public` is removed). Restrict with `internal` (same `#package`) or `private` (same class/file).
 
-- **Vectors:** `vec2f`, `vec3f`, `vec4f`, `vec2d`, `vec3d`, `vec4d`, `vec2i`, `vec3i`, `vec4i`, `vec2u`, `vec3u`, `vec4u`.
-- **Matrices:** `mat2f`, `mat3f`, `mat4f`, `mat2d`, `mat3d`, `mat4d`.
+## 5. Class Anatomy, Inheritance, `Enum`, `Annotation`, & Lambdas
 
-## 4. Qualifiers: `final`, `atomic`, Visibility
+- **Sealed by default:** `class Name {}` cannot be inherited (`[INHERIT]`). Only `abstract class Base {}` can be inherited in a single acyclic downward chain (`abstract -> ... -> concrete`, `[CYCLE]`, `[ABSTRACT]`). Subclass `struct {}` blocks inherit parent fields automatically without an `inherits` keyword.
+- **`Enum` as a class:** Declare enum constants as static `Enum` members inside a class (`Enum RED = 1; Enum GREEN = 2;`), accessed as `Class.RED` with exhaustive `switch` verification.
+- **`Annotation` as a class:** Declare annotations as static `Annotation` members (`Annotation #pragma(string... comment);`).
+- **Function types, references, & lambdas:** `RetType(ParamTypes...) name`, `Math::sinf`, and arrowless captureless lambdas `(u32 x) { ... }` (zero `->` anywhere).
+- **Variadics (`T...`) & intra-class calls:** Any method/function accepts a trailing `T... args` slice; methods within the same class can be called without the class prefix.
 
-- **`final`** (replaces `readonly` / `const` everywhere):
-  - `final u32 x = 5;` -- immutable variable, field, or parameter (compile-time error on reassignment).
-  - `final fn work(self)` -- locked method (compile-time error if a subclass uses `#override` on it).
-  - `final class Name {}` -- locked class (compile-time error if another class inherits from it).
-- **`atomic`** (replaces `volatile` / `_Atomic`):
-  - `atomic u64 counter = (atomic) 0;`
-  - Converting a non-atomic expression into an `atomic` variable requires an explicit `(atomic)` cast: `x = (atomic) (non_atomic_var + 33);`.
-  - Compound operations on an `atomic` variable (`x++`, `x--`, `x += n`, `x -= n`) are **always truly atomic** RMW instructions (`atomic_fetch_add` / `atomic_fetch_sub`).
-- **Casts:** Explicit C-style `(Type) expr`. Numeric casts **truncate** (e.g. `(i32) 2.7 == 2`); use `Math.roundi(x)` / `Math.roundl(x)` for rounding.
-- **Visibility:** `struct {}` fields are private by default (`public` generates getter/setter; `public final` generates getter only); functions are public by default unless marked `private`.
+## 6. Control Flow, Operators, & Static Safety Checks
 
-## 5. Class Anatomy, `extern` Shims, & Lambdas
+- **Loops:** `while (cond)` and unified `for` in four forms -- `for (cond)`, `for (T x : arr)`, `for (init; cond; update)`, `for (init1, init2; cond; update)` -- plus exit-required `for (;;)`.
+- **Operators:** `+ - * / %`, `**` (power), `^` (XOR), `& | ~ << >>`, `&& || !`, `== != < <= > >=`, prefix `++i`/`--i`, postfix `i++`/`i--`, ternary `cond ? a : b`, compound assignments.
+- **Compile-time checks (`vexc`):** `[UAF]` (including branch-sensitive deconstruct without exit), `[DOUBLE-FREE]`, `[LIFE]`, `[FINAL]`, `[ATOMIC]`, `[DISCARD]`, `[EMPTY]`, `[BLOCK]` (no bare `{}` blocks), `[RETURN]`, `[RECURSION]`, `[INFINITE-LOOP]` (`for (;;)` / `for (true)` / `while (true)` and invariant non-mutated loop conditions must have a reachable `break`/`return`/`System.crash` whose guard does not rely solely on effectively-final variables), `[FOR-STEP]` (`for` step expressions must have a side effect), `[INDEX]` (constant negative block-alloc/index/slice bounds and inverted slice bounds rejected), `[IMPORT-CYCLE]`, `[INHERIT]`, `[ABSTRACT]`, `[CYCLE]`, `[VIS]`, `[HOT]`, `[NULL]`, `[NAME]`. Unused functions are tree-shaken by default during emission and link (`-dead_strip`/`--gc-sections`).
+- **Always-on runtime traps (including `-O2`):** Bounds checks, div/mod-by-zero, handle liveness (`if (obj)` traps on freed handles -- no `Object.freed()`), and `(Class) anyVar` unboxing (`TYPE_FAULT`). No `Try<T>` lenience.
 
-Inside `class Name { ... }` (or `final class Name : Parent { ... }`):
+## 7. Consolidated Standard Library (`core/`)
 
-- **Module-private statics:** declarations at class body scope outside `struct {}`.
-- **`struct { ... }` or `struct<A, B, ...> { ... }`:** at most one per class; defines the instance layout and optional generic type parameters. Class handles are 16 bytes (`{ u64 id; NameData *ptr; }`) with 32-bit class tag + 32-bit generation.
-- **`annotation { ... }`:** declares annotations owned by this class (e.g. `core.annotation.Annotation`), with ceremonial ASCII Javadoc `/** ... */` above each entry. Importing the class brings `#override`, `#intention("...")`, `#notnull`, `#hotcode`, etc. into scope; name collisions disambiguate with `#ClassName.annotation(...)`.
-- **`enum { ... }` or `enum Name = { ... };`:** symbolic tag values with optional explicit integer values.
-- **`extern "header.h" { ... }`:** direct hard-static C-ABI bindings so macOS Objective-C `.m`, Win32, Linux, Rust, or Zig shims plug in cleanly both ways.
-- **`construct(...)` & universal `deconstruct(obj)`:** overloaded constructors (no named/default args). Custom `deconstruct(self)` methods are forbidden; classes holding OS handles (fds, sockets, mutexes, Metal objects) implement `close(self)`, which `deconstruct(obj)` invokes automatically before poisoning the 32-byte header and marking `obj` freed.
-- **Methods & static functions:** instance methods take `self` as first parameter (`Class.method(obj, args)` externally, `method(self, args)` internally); static functions omit `self`.
-- **Entry point:** `i32 main(string... args)` (or `fn main()`).
-- **Function fields, references, & arrowless lambdas:**
-  - `fn(...) cb` in `struct {}` and `Math::sinf` method references.
-  - Inline arrowless lambdas: `(u32 x) { ... }` or `(u32 x, u32 y) { ... }` (zero `->` arrows anywhere in the language).
-
-## 6. Typed Block Pointers & Generics
-
-- **No fixed `T[N]` types or raw `T *`:** `T[N]` in type position is forbidden; `T[]` is the sole contiguous block pointer type (`{ T *ptr; bytes len; }`), instantiated via `T[n]` (or `chars(n)` for `chars`), rebound to empty via `{}`, and explicitly freed via `deconstruct(x)`.
-- **Sub-ranges & Copies:** `s[first, last]` produces bounded views (`s.len`) over `string`, `chars`, and `T[]`; `Array.copy(src)` allocates an independent copy in `context.arena` with `T` inferred from `src`.
-- **Generics:** `struct<K, V> { ... }` with `Class<K, V>` methods, monomorphized transitively at compile time by `vexc`.
-
-## 7. Control Flow & Operators
-
-- **Conditionals:** `if (...) { ... } else if (...) { ... } else { ... }`, plus ternary `cond ? a : b`.
-- **Loops:** `while (...) { ... }`, `do { ... } while (...);`, multi-init `for (u32 i = 0, j = 10; i < j; i++) { ... }`, iterator/range `for (T item : iter)` / `for (i : Range.of(min, max)) { ... }`, with `break` and `continue`.
-- **Exhaustive nested `switch`:** no implicit C fallthrough, supports arbitrary nesting (`switch` inside `switch`), and checks enum exhaustiveness when no `default` branch is present.
-- **Operators:** arithmetic `+ - * / %`, **power `**`** (e.g. `2 ** 10`), bitwise **`^` (XOR)**, `&`, `|`, `~`, `<<`, `>>`, logical `&& || !`, comparisons `== != < <= > >=`, increments `++ --`, and compound assignments `+= -= *= /= %= &= |= ^= <<= >>=`.
-
-## 8. Native `re` Memory, Jai-Style `context`, & Compile-Time Lifetime Checker
-
-- **Pool -> Arena -> Handle (`re`-native):** OS page-backed `VexPool` (`16 KiB` on Apple Silicon, `4 KiB` elsewhere), 32-byte payload alignment floor, 32-byte negative `VexMemoryHeader` (`typeId` with `0xBE6C` sugar, veto `hash`, `length`, `pointer`), and `VEX_FREED_SENTINEL` poison.
-- **Implicit `context` & `push_context`:** Every thread carries `context.arena` and `context.temp`. `Class(...)` allocates in `context.arena`; `push_context (myArena) { ... }` swaps the active arena cleanly for the block (restoring on exit, `return`, `break`, or `continue`).
-- `vexc` statically rejects:
-  - **Use-After-Free (`[UAF]`):** referencing a variable or alias after `deconstruct(obj)`, including across loop back-edges. Re-assigning via `obj = Class(...)` revives it.
-  - **Double-Free (`[DOUBLE-FREE]`):** calling `deconstruct(obj)` twice.
-  - **Typed `deconstruct` (`[LIFE]`):** `deconstruct(x)` accepts class handles only.
-  - **`final` violations (`[FINAL]`):** reassigning a `final` binding, overriding a `final fn`, or inheriting a `final class`.
-  - **`atomic` violations (`[ATOMIC]`):** assigning a non-atomic value to an `atomic` binding without `(atomic)`.
-  - **`#hotcode` violations (`[HOT]`):** allocating or calling `Console.print` / `Console.throw` inside `#hotcode` methods.
-  - **Nullability (`[NULL]`):** passing `null` to `#notnull` parameters or dereferencing provably `null` handles.
-  - **Case-sensitive filename mismatch (`[NAME]`):** `class Name` must live in `Name.vex`.
-
-## 9. Standard Library (`vex/`) & Diagnostics
-
-Readable `.vex` stdlib sources live in `core/`:
-- `core.annotation.Annotation` (`override`, `native`, `intention`, `overload`, `notnull`, `hotcode`, `packed`, `inline`)
-- `core.lang.*` (`Class`, `Console`, `System`, `Range`, `Chars`)
-- `core.math.Math` (`sinf`, `cosf`, `sqrtf`, `powf`, `pow`, `roundi`, `roundl`, `roundf`, `round`, `truncf`, `trunc`, `clamp`, `lerp`, ...)
-- `core.reactive.Reactive` (`Reactive<T>`)
-- `core.re.*` (native `re` floor: `MemoryArena`, `Transient`, `BitPool<T>`, `TypeId`, `StringBuilder`, `ByteBuffer`, `Variable`, `Varchar`, `TryCode`, `Try<T>`, `Array<T>`, `List<T>`, `ChunkedList<T>`, `Deque<T>`, `Queue<T>`, `Stack<T>`, `Ring<T>`, `HashMap<K, V>`, `HashSet<T>`, `LinkedList<T>`, `SymbolTable`, `Hash`, `SpinLock`, `File`, `Platform`).
-
-## 10. Execution, Safety, & Comments
-
-- **Build modes:** `--debug` traps integer overflow, divide-by-zero, stale/null handle deref, and `T[]`/`chars` bounds errors via `System.crash`; pure `-O2` mode strips validation layers for bare C speed.
-- **`System.crash(...)`:** zero-alloc stderr dump (`FATAL`, location, message, `tip:`, stack trace) followed by `abort()` (`SIGABRT`) -- zero null-deref UB.
-- **Zero-init:** uninitialized bindings and fixed arrays default to zero (`0`, `false`, `null`).
-- **Equality:** `==`/`!=` work on primitives (including `string` content comparison) and `null` checks; class-to-class `==` is a compile error (`Class.equals(a, b)` required).
-- **Comments:** `//` and `/* ... */` are valid in `.vex`; standard libraries and ceremony files use Javadoc `/** ... */` strictly above declarations with `@param`, `@return`, and `@field`.
-- **Native intrinsics & inline `asm`:** `#native intrinsic ...;` declares compiler/runtime intrinsics; `asm(...)` lowers directly to `__asm__ volatile (...)` under `-O2`.
+`core/` is organized into **8 packages**:
+1. `core.re` -- Runtime memory/OS floor (`Array`, `HashMap`, `File`, `Platform`, `SystemInfo`, `HardwareInfo`, ...)
+2. `core.lang` -- `String`, `UTF8`, `Vec`, `Mat`, `Console`, `System`, `Object`, `Enum`, `Annotation`, `Math`, `StrictMath`, `FastMath`, `Time`, `DateTime`, `Reflection`, ...
+3. `core.structures` -- `ArrayList<T>`, `Reactive<T>`, `Bvh`, `KdTree`, `Dijkstra`, `Sort`, `MinHeap`, `Octree`, `SparseSet`, `Spotlight`, ...
+4. `core.io` -- `VexHome`, `Http`, `WebSocket`, `Json`, `Tls`, `Url`, `Regex`, ...
+5. `core.concurrent` -- `Thread`, `Compute`, `ReactiveThread`, `Dispatch`, `Loop`, ...
+6. `core.security` -- `DarkVault`, `SecureThread` (capability-scoped secret storage & zero-on-free)
+7. `core.terminal` -- `Terminal`, `ConsoleUi`, `Key`, `Mouse`, `Touch`, `KeyMap`, ...
+8. `core.graphics` -- `GraphicsBackend` (Metal / Vulkan / DirectX 12 native binding surface for `graphvex`)

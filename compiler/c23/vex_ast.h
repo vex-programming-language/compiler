@@ -16,8 +16,20 @@ typedef struct VexParam VexParam;
 typedef struct VexAnnotUse {
     VexStr owner;
     VexStr name;
+    bytes  argCount;
+    bool   hasArgs;
     u32    line;
 } VexAnnotUse;
+
+/**
+ * Generic type parameter constraint kind.
+ */
+typedef enum VexGenericBound {
+    VEX_GBOUND_NONE      = 0,
+    VEX_GBOUND_HANDLE    = 1,
+    VEX_GBOUND_PRIMITIVE = 2,
+    VEX_GBOUND_SCALAR    = 3
+} VexGenericBound;
 
 /**
  * Expression node kinds in the vex lang AST.
@@ -458,7 +470,7 @@ typedef struct VexFile {
     bool               hasInterface;
     bool               inheritsStruct;
     VexStr            *genericParams;
-    bool              *genericParamIsHandle;
+    VexGenericBound   *genericParamBounds;
     bytes              genericParamCount;
     bool               hasVariadicGeneric;
 

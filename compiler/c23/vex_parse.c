@@ -53,8 +53,7 @@ static bool VexParser_match(VexParser *p, VexTokenKind kind)
 
 static fn VexParser_error(VexParser *p, VexToken t, string msg)
 {
-    fprintf(stderr, "%s:%u:%u: parse error: %s (got '%.*s')\n",
-            (*p).filename, t.line, t.col, msg, (i32) t.len, t.start);
+    vex_err_parse_got((*p).filename, (u32)(t.line), (u32)(t.col), msg, VexStr_fromParts(t.start, (bytes)((i32) t.len)));
     (*p).hadError = true;
 }
 
@@ -63,8 +62,15 @@ static VexToken VexParser_expect(VexParser *p, VexTokenKind kind, string msg)
     if (VexParser_check(p, kind)) {
         return VexParser_advance(p);
     }
-    VexParser_error(p, VexParser_peek(p), msg);
-    return VexParser_peek(p);
+    VexToken cur = VexParser_peek(p);
+    if (cur.kind == VEX_TOK_EOF &&
+        (kind == VEX_TOK_RPAREN || kind == VEX_TOK_RBRACKET || kind == VEX_TOK_SEMI || kind == VEX_TOK_DOT)) {
+        vex_err_parse_punct_missing_delimiter((*p).filename, (u32)(cur.line), (u32)(cur.col));
+        (*p).hadError = true;
+        return cur;
+    }
+    VexParser_error(p, cur, msg);
+    return cur;
 }
 
 static VexStr VexParser_tokStr(VexToken t)
@@ -1839,8 +1845,7 @@ static fn VexParser_paramList(VexParser *p, VexMethod *m)
             if (VexParser_check(p, VEX_TOK_KW_SELF)) {
                 VexToken skw = VexParser_advance(p);
                 if ((*m).paramCount > 0u) {
-                    fprintf(stderr, "%s:%u:%u: parse error [PARAM]: 'self' must be the first parameter\n",
-                            (*p).filename, skw.line, skw.col);
+                    vex_err_param_self_must_first_parameter((*p).filename, (u32)(skw.line), (u32)(skw.col));
                     (*p).hadError = true;
                 }
                 param.isSelf = true;
@@ -2057,13 +2062,39 @@ static fn VexParser_annotationFieldDecl(VexParser *p, VexFile *f, bool isInterna
 
 static fn VexParser_fieldBlock(VexParser *p, VexFile *f);
 
+static VexGenericBound VexParser_parseGenericBound(VexParser *p)
+{
+    VexGenericBound bound = VEX_GBOUND_NONE;
+    while (VexParser_check(p, VEX_TOK_DIR_ANNOTATION)) {
+        VexToken at = VexParser_advance(p);
+        VexStr s = VexParser_tokStr(at);
+        VexGenericBound next = VEX_GBOUND_NONE;
+        if (VexStr_equalsC(s, "#handle")) {
+            next = VEX_GBOUND_HANDLE;
+        } else if (VexStr_equalsC(s, "#primitive")) {
+            next = VEX_GBOUND_PRIMITIVE;
+        } else if (VexStr_equalsC(s, "#scalar")) {
+            next = VEX_GBOUND_SCALAR;
+        } else {
+            vex_err_parse_unsupported_annotation_generic_type_parameter((*p).filename, (u32)(at.line), (u32)(at.col), VexStr_fromParts(at.start, (bytes)((i32) at.len)));
+            (*p).hadError = true;
+            continue;
+        }
+        if (bound != VEX_GBOUND_NONE && bound != next) {
+            vex_err_parse_conflicting_generic_bound_annotation((*p).filename, (u32)(at.line), (u32)(at.col), VexStr_fromParts(at.start, (bytes)((i32) at.len)));
+            (*p).hadError = true;
+        } else {
+            bound = next;
+        }
+    }
+    return bound;
+}
+
 static fn VexParser_structBlock(VexParser *p, VexFile *f)
 {
     VexToken skw = VexParser_expect(p, VEX_TOK_KW_STRUCT, "expected 'struct'");
     if ((*f).hasExplicitStruct) {
-        fprintf(stderr, "%s:%u:%u: parse error [STRUCT]: duplicate struct {} block in class '%.*s'\n",
-                (*p).filename, skw.line, skw.col,
-                (i32) (*f).className.len, (*f).className.data);
+        vex_err_struct_duplicate_struct_block_class((*p).filename, (u32)(skw.line), (u32)(skw.col), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
         (*p).hadError = true;
     }
     (*f).hasExplicitStruct = true;
@@ -2072,17 +2103,7 @@ static fn VexParser_structBlock(VexParser *p, VexFile *f)
         bytes gcap = 0u;
         if (!VexParser_check(p, VEX_TOK_GT)) {
             do {
-                bool gpIsHandle = false;
-                while (VexParser_check(p, VEX_TOK_DIR_ANNOTATION)) {
-                    VexToken at = VexParser_advance(p);
-                    if (VexStr_equalsC(VexParser_tokStr(at), "#handle")) {
-                        gpIsHandle = true;
-                    } else {
-                        fprintf(stderr, "%s:%u:%u: parse error [PARSE]: unsupported annotation '%.*s' on generic type parameter (only '#handle' is allowed)\n",
-                                (*p).filename, at.line, at.col, (i32) at.len, at.start);
-                        (*p).hadError = true;
-                    }
-                }
+                VexGenericBound gpBound = VexParser_parseGenericBound(p);
                 VexToken gp = VexParser_expect(p, VEX_TOK_IDENT, "expected generic type parameter");
                 bool isPack = VexParser_match(p, VEX_TOK_ELLIPSIS);
                 if (recordParams) {
@@ -2091,13 +2112,13 @@ static fn VexParser_structBlock(VexParser *p, VexFile *f)
                         (*f).genericParams = (VexStr*) VexCompilerArena_grow(
                             (*p).arena, (*f).genericParams,
                             gcap * sizeof(VexStr), next * sizeof(VexStr));
-                        (*f).genericParamIsHandle = (bool*) VexCompilerArena_grow(
-                            (*p).arena, (*f).genericParamIsHandle,
-                            gcap * sizeof(bool), next * sizeof(bool));
+                        (*f).genericParamBounds = (VexGenericBound*) VexCompilerArena_grow(
+                            (*p).arena, (*f).genericParamBounds,
+                            gcap * sizeof(VexGenericBound), next * sizeof(VexGenericBound));
                         gcap = next;
                     }
                     (*f).genericParams[(*f).genericParamCount] = VexParser_tokStr(gp);
-                    (*f).genericParamIsHandle[(*f).genericParamCount] = gpIsHandle;
+                    (*f).genericParamBounds[(*f).genericParamCount] = gpBound;
                     (*f).genericParamCount = (*f).genericParamCount + 1u;
                 }
                 if (isPack) {
@@ -2375,14 +2396,24 @@ static VexAnnotUse VexParser_parseAnnotationUse(VexParser *p)
         use.name = raw;
     }
     if (VexParser_match(p, VEX_TOK_LPAREN)) {
+        use.hasArgs = true;
         i32 depth = 1;
+        bool sawTok = false;
         while (depth > 0 && !VexParser_check(p, VEX_TOK_EOF)) {
             VexTokenKind k = VexParser_advance(p).kind;
             if (k == VEX_TOK_LPAREN) {
                 depth = depth + 1;
+                sawTok = true;
             } else if (k == VEX_TOK_RPAREN) {
                 depth = depth - 1;
+            } else if (k == VEX_TOK_COMMA && depth == 1) {
+                use.argCount = use.argCount + 1u;
+            } else if (depth == 1) {
+                sawTok = true;
             }
+        }
+        if (sawTok) {
+            use.argCount = use.argCount + 1u;
         }
     }
     return use;
@@ -2447,10 +2478,7 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
         }
         if (VexParser_check(p, VEX_TOK_KW_DECONSTRUCT)) {
             VexToken kw = VexParser_advance(p);
-            fprintf(stderr,
-                    "%s:%u:%u: parse error [LIFE-004]: custom deconstruct(self) declarations are forbidden; "
-                    "use universal deconstruct(obj) and declare close(self) for OS handles\n",
-                    filename, kw.line, kw.col);
+            vex_err_life_004_custom_deconstruct_self_declarations_forbidden(filename, (u32)(kw.line), (u32)(kw.col));
             (*p).hadError = true;
             VexMethod dummy;
             memset(&dummy, 0, sizeof(VexMethod));
@@ -2602,8 +2630,7 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
             VexToken kw = VexParser_advance(p);
             if (isAbstract || isOverride || isFinal || isAtomic || isIntrinsic ||
                 isGetter || isSetter || isNotNull || isPrimitive) {
-                fprintf(stderr, "%s:%u:%u: parse error [CTOR]: invalid modifier or annotation on construct\n",
-                        filename, kw.line, kw.col);
+                vex_err_ctor_invalid_modifier_annotation_construct(filename, (u32)(kw.line), (u32)(kw.col));
                 (*p).hadError = true;
             }
             VexMethod m;
@@ -2653,17 +2680,7 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
                 bytes gcap = 0u;
                 if (!VexParser_check(p, VEX_TOK_GT)) {
                     do {
-                        bool gpIsHandle = false;
-                        while (VexParser_check(p, VEX_TOK_DIR_ANNOTATION)) {
-                            VexToken at = VexParser_advance(p);
-                            if (VexStr_equalsC(VexParser_tokStr(at), "#handle")) {
-                                gpIsHandle = true;
-                            } else {
-                                fprintf(stderr, "%s:%u:%u: parse error [PARSE]: unsupported annotation '%.*s' on generic type parameter (only '#handle' is allowed)\n",
-                                        (*p).filename, at.line, at.col, (i32) at.len, at.start);
-                                (*p).hadError = true;
-                            }
-                        }
+                        VexGenericBound gpBound = VexParser_parseGenericBound(p);
                         VexToken gp = VexParser_expect(p, VEX_TOK_IDENT, "expected generic type parameter");
                         bool isPack = VexParser_match(p, VEX_TOK_ELLIPSIS);
                         if (nested.genericParamCount == gcap) {
@@ -2671,13 +2688,13 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
                             nested.genericParams = (VexStr*) VexCompilerArena_grow(
                                 arena, nested.genericParams,
                                 gcap * sizeof(VexStr), next * sizeof(VexStr));
-                            nested.genericParamIsHandle = (bool*) VexCompilerArena_grow(
-                                arena, nested.genericParamIsHandle,
-                                gcap * sizeof(bool), next * sizeof(bool));
+                            nested.genericParamBounds = (VexGenericBound*) VexCompilerArena_grow(
+                                arena, nested.genericParamBounds,
+                                gcap * sizeof(VexGenericBound), next * sizeof(VexGenericBound));
                             gcap = next;
                         }
                         nested.genericParams[nested.genericParamCount] = VexParser_tokStr(gp);
-                        nested.genericParamIsHandle[nested.genericParamCount] = gpIsHandle;
+                        nested.genericParamBounds[nested.genericParamCount] = gpBound;
                         nested.genericParamCount = nested.genericParamCount + 1u;
                         if (isPack) {
                             nested.hasVariadicGeneric = true;
@@ -2917,17 +2934,7 @@ bool vex_parse_file(VexCompilerArena *arena, readonly VexTokenList *tokens,
         bytes gcap = 0u;
         if (!VexParser_check(&p, VEX_TOK_GT)) {
             do {
-                bool gpIsHandle = false;
-                while (VexParser_check(&p, VEX_TOK_DIR_ANNOTATION)) {
-                    VexToken at = VexParser_advance(&p);
-                    if (VexStr_equalsC(VexParser_tokStr(at), "#handle")) {
-                        gpIsHandle = true;
-                    } else {
-                        fprintf(stderr, "%s:%u:%u: parse error [PARSE]: unsupported annotation '%.*s' on generic type parameter (only '#handle' is allowed)\n",
-                                p.filename, at.line, at.col, (i32) at.len, at.start);
-                        p.hadError = true;
-                    }
-                }
+                VexGenericBound gpBound = VexParser_parseGenericBound(&p);
                 VexToken gp = VexParser_expect(&p, VEX_TOK_IDENT, "expected generic type parameter");
                 bool isPack = VexParser_match(&p, VEX_TOK_ELLIPSIS);
                 if ((*out).genericParamCount == gcap) {
@@ -2935,13 +2942,13 @@ bool vex_parse_file(VexCompilerArena *arena, readonly VexTokenList *tokens,
                     (*out).genericParams = (VexStr*) VexCompilerArena_grow(
                         arena, (*out).genericParams,
                         gcap * sizeof(VexStr), next * sizeof(VexStr));
-                    (*out).genericParamIsHandle = (bool*) VexCompilerArena_grow(
-                        arena, (*out).genericParamIsHandle,
-                        gcap * sizeof(bool), next * sizeof(bool));
+                    (*out).genericParamBounds = (VexGenericBound*) VexCompilerArena_grow(
+                        arena, (*out).genericParamBounds,
+                        gcap * sizeof(VexGenericBound), next * sizeof(VexGenericBound));
                     gcap = next;
                 }
                 (*out).genericParams[(*out).genericParamCount] = VexParser_tokStr(gp);
-                (*out).genericParamIsHandle[(*out).genericParamCount] = gpIsHandle;
+                (*out).genericParamBounds[(*out).genericParamCount] = gpBound;
                 (*out).genericParamCount = (*out).genericParamCount + 1u;
                 if (isPack) {
                     (*out).hasVariadicGeneric = true;

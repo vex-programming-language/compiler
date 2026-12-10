@@ -1833,8 +1833,15 @@ static fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
             break;
 
         case VEX_EXPR_STRING:
-        case VEX_EXPR_CHAR:
             fprintf(out, "%.*s", (i32) (*e).as.lit.len, (*e).as.lit.data);
+            break;
+
+        case VEX_EXPR_CHAR:
+            if ((*e).as.lit.len == 2u && (*e).as.lit.data[0] == '\'' && (*e).as.lit.data[1] == '\'') {
+                fputs("'\\0'", out);
+            } else {
+                fprintf(out, "%.*s", (i32) (*e).as.lit.len, (*e).as.lit.data);
+            }
             break;
 
         case VEX_EXPR_BOOL:
@@ -4501,7 +4508,7 @@ static fn VexEmit_stmts(VexEmitCtx *ctx, VexStmt *readonly *stmts, bytes count, 
 
             case VEX_STMT_WHILE:
                 if ((*ctx).loopDepth >= 32u) {
-                    fprintf(stderr, "vexc: emit error: loop nesting depth exceeds limit (32)\n");
+                    vex_err_emit_depth_loop_nesting_depth_exceeds_limit();
                     (*ctx).hadError = true;
                     break;
                 }
@@ -4518,7 +4525,7 @@ static fn VexEmit_stmts(VexEmitCtx *ctx, VexStmt *readonly *stmts, bytes count, 
 
             case VEX_STMT_FOR_C: {
                 if ((*ctx).loopDepth >= 32u) {
-                    fprintf(stderr, "vexc: emit error: loop nesting depth exceeds limit (32)\n");
+                    vex_err_emit_depth_loop_nesting_depth_exceeds_limit();
                     (*ctx).hadError = true;
                     break;
                 }
@@ -4653,7 +4660,7 @@ static fn VexEmit_stmts(VexEmitCtx *ctx, VexStmt *readonly *stmts, bytes count, 
 
             case VEX_STMT_FOR_IN: {
                 if ((*ctx).loopDepth >= 32u) {
-                    fprintf(stderr, "vexc: emit error: loop nesting depth exceeds limit (32)\n");
+                    vex_err_emit_depth_loop_nesting_depth_exceeds_limit();
                     (*ctx).hadError = true;
                     break;
                 }
@@ -5841,14 +5848,13 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, VexCompilerArena *arena, r
     int cLen = snprintf(cPath, sizeof(cPath), "%s/vex_gen_%.*s.c",
                         outDir, (i32) (*f).className.len, (*f).className.data);
     if (hLen < 0 || (bytes) hLen >= sizeof(hPath) || cLen < 0 || (bytes) cLen >= sizeof(cPath)) {
-        fprintf(stderr, "vexc: output path exceeds buffer limit for '%.*s'\n",
-                (i32) (*f).className.len, (*f).className.data);
+        vex_err_emit_output_path_exceeds_buffer_limit(VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
         return false;
     }
 
     FILE *hf = fopen(hPath, "w");
     if (!hf) {
-        fprintf(stderr, "vexc: cannot open '%s' for writing\n", hPath);
+        vex_err_emit_cannot_open_writing(hPath);
         return false;
     }
 
@@ -5867,8 +5873,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, VexCompilerArena *arena, r
     for (bytes i = 0u; i < (*f).externCount; i++) {
         if ((*f).externs[i].header.len > 0u) {
             if (!VexEmit_isSafeExternHeader((*f).externs[i].header)) {
-                fprintf(stderr, "vexc: emit error [FFI-001]: unsafe extern header '%.*s'\n",
-                        (i32) (*f).externs[i].header.len, (*f).externs[i].header.data);
+                vex_err_ffi_001_unsafe_extern_header(VexStr_fromParts((*f).externs[i].header.data, (bytes)((i32) (*f).externs[i].header.len)));
                 fclose(hf);
                 return false;
             }
@@ -6063,7 +6068,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, VexCompilerArena *arena, r
 
         FILE *cf = fopen(cPath, "w");
         if (!cf) {
-            fprintf(stderr, "vexc: cannot open '%s' for writing\n", cPath);
+            vex_err_emit_cannot_open_writing(cPath);
             return false;
         }
         fprintf(cf, "#include \"vex_gen_%.*s.h\"\n\n", (i32) (*f).className.len, (*f).className.data);
@@ -6224,7 +6229,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, VexCompilerArena *arena, r
 
     FILE *cf = fopen(cPath, "w");
     if (!cf) {
-        fprintf(stderr, "vexc: cannot open '%s' for writing\n", cPath);
+        vex_err_emit_cannot_open_writing(cPath);
         return false;
     }
 

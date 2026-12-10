@@ -1,13 +1,13 @@
 # vex-programming-language/vex
 
-The **vex lang** (`.vex`) v1.2 compiler (`vexc`), C23 runtime, language specifications, compiler corpus, `core.re` verification suite, TextMate grammar, and zero-dependency Python LSP server (`vex_lsp.py`).
+The **vex lang** (`.vex`) v0.1.2 compiler (`vexc`), C23 runtime, language specifications, compiler corpus, `core.re` verification suite, TextMate grammar, and zero-dependency Python LSP server (`vex_lsp.py`).
 
 ## Repository Map
 
 | Repository | Role | Source Language |
 | :--- | :--- | :--- |
 | **[`vex-programming-language/vex`](https://github.com/vex-programming-language/vex)** (this repo) | Compiler (`vexc`), C23 runtime, specs, corpus, editor bundle & LSP | C23, `.vex` fixtures, Python |
-| **[`vex-programming-language/core`](https://github.com/vex-programming-language/core)** | Native `.vex` v1.2 stdlib (`core.annotation`, `core.lang`, `core.math`, `core.re`, `core.reactive`) & 21 platform modules + thin shims | `.vex` + C23/ObjC shims |
+| **[`vex-programming-language/core`](https://github.com/vex-programming-language/core)** | Native `.vex` v0.1.2 stdlib (`core.annotation`, `core.lang`, `core.math`, `core.re`, `core.reactive`) & 21 platform modules + thin shims | `.vex` + C23/ObjC shims |
 | **[`vex-lib/vexspoke`](https://github.com/vex-lib/vexspoke)** | Preserved legacy C23 library snapshot (no `.vex` sources) | C23 |
 
 ## Directory Layout

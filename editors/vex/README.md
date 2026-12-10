@@ -1,17 +1,17 @@
 # vex lang Editor Support (`language/editors/vex`)
 
-TextMate syntax highlighting, bracket/comment rules, and a lightweight LSP server (`vex_lsp.py`) for **vex lang** (`.vex`) v1.2.
+TextMate syntax highlighting, bracket/comment rules, and a lightweight LSP server (`vex_lsp.py`) for **vex lang** (`.vex`) v0.1.2.
 
 ## Contents
 
-- `package.json`: VS Code extension manifest (`1.2.0`) registering the `vex` language for `.vex` files.
+- `package.json`: VS Code extension manifest (`0.1.2`) registering the `vex` language for `.vex` files.
 - `language-configuration.json`: bracket pairs (`{}`, `[]`, `()`, `<>`), auto-closing quotes/Javadocs, and comment rules.
-- `syntaxes/vex.tmLanguage.json`: TextMate grammar (`source.vex`) highlighting v1.2 primitives, SIMD types, postfix `T[]`, `{}`, `nullptr`, `**`, `::`, `...`, `#package`/`#import`/annotations, Javadoc `@param`/`@return`/`@field`, and flagging `->`, `__dunder`, and `..` outside comments/strings (mirrored in `language/compiler/vex.tmLanguage.json`).
+- `syntaxes/vex.tmLanguage.json`: TextMate grammar (`source.vex`) highlighting v0.1.2 primitives, SIMD types, postfix `T[]`, `{}`, `nullptr`, `**`, `::`, `...`, `#package`/`#import`/annotations, Javadoc `@param`/`@return`/`@field`, and flagging `->`, `__dunder`, and `..` outside comments/strings (mirrored in `language/compiler/vex.tmLanguage.json`).
 - `vex_lsp.py`: zero-dependency Python 3 LSP server providing:
   - Live `vexc check` diagnostics (`[DISCARD]`, `[UAF]`, `[DOUBLE-FREE]`, `[NULL]`, `[HOT]`, `[PKG]`, etc.)
   - Hover Javadocs (`/** ... */`) for classes, methods, constants, and individual entries inside `annotation { ... }`
   - Go-to-definition for `#import`, `ClassName.member`, `ClassName::member`, and `#annotation`
-  - Completions for `#` annotations, `ClassName.` / `ClassName::` members, and `.vex` v1.2 keywords/types
+  - Completions for `#` annotations, `ClassName.` / `ClassName::` members, and `.vex` v0.1.2 keywords/types
 - `install_clion.sh`: registers this bundle and `vex_lsp.py` in CLion 2026.3 (`textmate.xml` + LSP4IJ `UserDefinedLanguageServerSettings.xml`).
 
 ## CLion Setup

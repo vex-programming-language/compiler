@@ -626,7 +626,7 @@ class VexLspServer:
                         "definitionProvider": True,
                         "completionProvider": {"triggerCharacters": [".", ":", "#"]},
                     },
-                    "serverInfo": {"name": "vex-lsp", "version": "1.2.0"},
+                    "serverInfo": {"name": "vex-lsp", "version": "0.1.2"},
                 })
             elif method == "initialized":
                 pass

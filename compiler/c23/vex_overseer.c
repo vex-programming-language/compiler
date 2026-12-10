@@ -63,28 +63,77 @@ static bool VexOverseer_isBuiltinAnnot(VexStr name)
            VexStr_equalsC(name, "sealed") ||
            VexStr_equalsC(name, "discrete") ||
            VexStr_equalsC(name, "handle") ||
+           VexStr_equalsC(name, "scalar") ||
            VexStr_equalsC(name, "pragma");
 }
 
-static bool VexOverseer_isPascalCaseIdent(VexStr s)
+
+static bool VexOverseer_isEnumType(readonly VexOverseer *ov, VexStr name)
 {
-    if (s.len == 0u) {
+    if (!ov || name.len == 0u) {
         return false;
     }
-    u8 first = (u8) s.data[0];
-    if (first < (u8) 'A' || first > (u8) 'Z') {
-        return false;
-    }
-    for (bytes i = 1u; i < s.len; i++) {
-        u8 c = (u8) s.data[i];
-        bool isAlphaNum = (c >= (u8) 'A' && c <= (u8) 'Z') ||
-                          (c >= (u8) 'a' && c <= (u8) 'z') ||
-                          (c >= (u8) '0' && c <= (u8) '9');
-        if (!isAlphaNum) {
-            return false;
+    for (bytes i = 0u; i < (*ov).fileCount; i++) {
+        readonly VexFile *f = &(*ov).files[i];
+        for (bytes e = 0u; e < (*f).enumCount; e++) {
+            if (VexStr_equals((*f).enums[e].name, name)) {
+                return true;
+            }
         }
     }
-    return true;
+    return false;
+}
+
+static bool VexOverseer_isScalarGenericArg(readonly VexOverseer *ov, readonly VexFile *ownerFile, VexStr arg)
+{
+    if (arg.len == 0u) {
+        return false;
+    }
+    if (arg.len >= 2u && arg.data[arg.len - 2u] == '[' && arg.data[arg.len - 1u] == ']') {
+        return false;
+    }
+    if (VexStr_equalsC(arg, "any") || VexStr_equalsC(arg, "string") ||
+        VexStr_equalsC(arg, "void") || VexStr_equalsC(arg, "fn")) {
+        return false;
+    }
+    if (VexOverseer_isReservedPrimitive(arg) || VexOverseer_isEnumType(ov, arg)) {
+        return true;
+    }
+    if (ownerFile) {
+        for (bytes g = 0u; g < (*ownerFile).genericParamCount; g++) {
+            if (VexStr_equals((*ownerFile).genericParams[g], arg)) {
+                return (*ownerFile).genericParamBounds != nullptr &&
+                       (*ownerFile).genericParamBounds[g] == VEX_GBOUND_SCALAR;
+            }
+        }
+    }
+    return false;
+}
+
+static bool VexOverseer_isPrimitiveGenericArg(readonly VexOverseer *ov, readonly VexFile *ownerFile, VexStr arg)
+{
+    if (arg.len == 0u) {
+        return false;
+    }
+    if (arg.len >= 2u && arg.data[arg.len - 2u] == '[' && arg.data[arg.len - 1u] == ']') {
+        return false;
+    }
+    if (VexStr_equalsC(arg, "any") || VexStr_equalsC(arg, "void") || VexStr_equalsC(arg, "fn")) {
+        return false;
+    }
+    if (VexStr_equalsC(arg, "string") || VexOverseer_isReservedPrimitive(arg) || VexOverseer_isEnumType(ov, arg)) {
+        return true;
+    }
+    if (ownerFile) {
+        for (bytes g = 0u; g < (*ownerFile).genericParamCount; g++) {
+            if (VexStr_equals((*ownerFile).genericParams[g], arg)) {
+                return (*ownerFile).genericParamBounds != nullptr &&
+                       ((*ownerFile).genericParamBounds[g] == VEX_GBOUND_SCALAR ||
+                        (*ownerFile).genericParamBounds[g] == VEX_GBOUND_PRIMITIVE);
+            }
+        }
+    }
+    return false;
 }
 
 static bool VexOverseer_isHandleGenericArg(readonly VexOverseer *ov, readonly VexFile *ownerFile, VexStr arg)
@@ -95,24 +144,23 @@ static bool VexOverseer_isHandleGenericArg(readonly VexOverseer *ov, readonly Ve
     if (arg.len >= 2u && arg.data[arg.len - 2u] == '[' && arg.data[arg.len - 1u] == ']') {
         return false;
     }
-    if (VexStr_equalsC(arg, "array") || VexStr_equalsC(arg, "Array")) {
-        return true;
-    }
-    if (VexStr_equalsC(arg, "any") || VexStr_equalsC(arg, "string") ||
+    if (VexStr_equalsC(arg, "array") || VexStr_equalsC(arg, "Array") ||
+        VexStr_equalsC(arg, "any") || VexStr_equalsC(arg, "string") ||
         VexStr_equalsC(arg, "void") || VexStr_equalsC(arg, "fn") ||
-        VexOverseer_isReservedPrimitive(arg)) {
+        VexOverseer_isReservedPrimitive(arg) || VexOverseer_isEnumType(ov, arg)) {
         return false;
     }
     if (ownerFile) {
         for (bytes g = 0u; g < (*ownerFile).genericParamCount; g++) {
             if (VexStr_equals((*ownerFile).genericParams[g], arg)) {
-                return (*ownerFile).genericParamIsHandle != nullptr && (*ownerFile).genericParamIsHandle[g];
+                return (*ownerFile).genericParamBounds != nullptr &&
+                       (*ownerFile).genericParamBounds[g] == VEX_GBOUND_HANDLE;
             }
         }
     }
     readonly VexFile *ac = vex_overseer_find_class(ov, arg);
     if (ac) {
-        return !(*ac).isPrimitive || VexStr_equalsC((*ac).className, "Array");
+        return !(*ac).isPrimitive;
     }
     return false;
 }
@@ -125,24 +173,35 @@ static fn VexOverseer_checkGenericHandleBounds(readonly VexOverseer *ov, readonl
         return;
     }
     readonly VexFile *gc = vex_overseer_find_class(ov, typeName);
-    if (!gc || !(*gc).genericParamIsHandle) {
+    if (!gc || !(*gc).genericParamBounds) {
         return;
     }
     for (bytes ga = 0u; ga < genericArgCount; ga++) {
+        if (VexStr_equalsC(genericArgs[ga], "any") || VexStr_equalsC(genericArgs[ga], "any[]")) {
+            continue;
+        }
         bytes pidx = ga < (*gc).genericParamCount
                          ? ga
                          : ((*gc).hasVariadicGeneric && (*gc).genericParamCount > 0u
                                 ? (*gc).genericParamCount - 1u
                                 : (*gc).genericParamCount);
-        if (pidx < (*gc).genericParamCount && (*gc).genericParamIsHandle[pidx]) {
-            if (!VexOverseer_isHandleGenericArg(ov, ownerFile, genericArgs[ga])) {
-                fprintf(stderr,
-                        "%s:%u: generic error [HANDLE]: generic parameter '%.*s' of '%.*s' requires an owned #handle type (class or array<T>), not '%.*s'\n",
-                        (*ownerFile).filename, line,
-                        (i32) (*gc).genericParams[pidx].len, (*gc).genericParams[pidx].data,
-                        (i32) (*gc).className.len, (*gc).className.data,
-                        (i32) genericArgs[ga].len, genericArgs[ga].data);
-                *ok = false;
+        if (pidx < (*gc).genericParamCount) {
+            VexGenericBound bound = (*gc).genericParamBounds[pidx];
+            if (bound == VEX_GBOUND_HANDLE) {
+                if (!VexOverseer_isHandleGenericArg(ov, ownerFile, genericArgs[ga])) {
+                    vex_err_handle_generic_parameter_requires_owned_handle_file_line((*ownerFile).filename, (u32)(line), VexStr_fromParts((*gc).genericParams[pidx].data, (bytes)((i32) (*gc).genericParams[pidx].len)), VexStr_fromParts((*gc).className.data, (bytes)((i32) (*gc).className.len)), VexStr_fromParts(genericArgs[ga].data, (bytes)((i32) genericArgs[ga].len)));
+                    *ok = false;
+                }
+            } else if (bound == VEX_GBOUND_PRIMITIVE) {
+                if (!VexOverseer_isPrimitiveGenericArg(ov, ownerFile, genericArgs[ga])) {
+                    vex_err_primitive_generic_parameter_requires_primitive_file_line((*ownerFile).filename, (u32)(line), VexStr_fromParts((*gc).genericParams[pidx].data, (bytes)((i32) (*gc).genericParams[pidx].len)), VexStr_fromParts((*gc).className.data, (bytes)((i32) (*gc).className.len)), VexStr_fromParts(genericArgs[ga].data, (bytes)((i32) genericArgs[ga].len)));
+                    *ok = false;
+                }
+            } else if (bound == VEX_GBOUND_SCALAR) {
+                if (!VexOverseer_isScalarGenericArg(ov, ownerFile, genericArgs[ga])) {
+                    vex_err_scalar_generic_parameter_requires_scalar_file_line((*ownerFile).filename, (u32)(line), VexStr_fromParts((*gc).genericParams[pidx].data, (bytes)((i32) (*gc).genericParams[pidx].len)), VexStr_fromParts((*gc).className.data, (bytes)((i32) (*gc).className.len)), VexStr_fromParts(genericArgs[ga].data, (bytes)((i32) genericArgs[ga].len)));
+                    *ok = false;
+                }
             }
         }
     }
@@ -493,10 +552,7 @@ static fn VexOverseer_importDfs(readonly VexOverseer *ov, bytes idx, u8 *color, 
         for (bytes j = 0u; j < (*ov).fileCount; j++) {
             if (VexStr_equals((*ov).files[j].className, target)) {
                 if (color[j] == 1u) {
-                    fprintf(stderr,
-                            "%s:%u: package error [IMPORT-CYCLE]: circular #import involving '%.*s'\n",
-                            (*f).filename, (*f).imports[imp].line,
-                            (i32) target.len, target.data);
+                    vex_err_import_cycle_circular_import_involving((*f).filename, (u32)((*f).imports[imp].line), VexStr_fromParts(target.data, (bytes)((i32) target.len)));
                     *ok = false;
                 } else if (color[j] == 0u) {
                     VexOverseer_importDfs(ov, j, color, ok);
@@ -515,20 +571,20 @@ static fn VexOverseer_checkAnnotUses(readonly VexOverseer *ov, readonly VexFile 
         VexAnnotUse use = annots[a];
         if (use.owner.len > 0u) {
             readonly VexFile *owner = vex_overseer_find_class(ov, use.owner);
-            bool found = false;
+            readonly VexAnnotationItem *matchedItem = nullptr;
             if (owner) {
                 for (bytes k = 0u; k < (*owner).annotationCount; k++) {
                     if (VexStr_equals((*owner).annotations[k].name, use.name)) {
-                        found = true;
+                        matchedItem = &(*owner).annotations[k];
                         break;
                     }
                 }
             }
-            if (!found) {
-                fprintf(stderr, "%s:%u: annotation error [ANNOT]: unknown annotation '#%.*s.%.*s'\n",
-                        (*f).filename, use.line,
-                        (i32) use.owner.len, use.owner.data,
-                        (i32) use.name.len, use.name.data);
+            if (!matchedItem) {
+                vex_err_annot_unknown_annotation((*f).filename, (u32)(use.line), VexStr_fromParts(use.owner.data, (bytes)((i32) use.owner.len)), VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)));
+                *ok = false;
+            } else if (use.argCount != (*matchedItem).paramCount) {
+                vex_err_annot_arg_invalid_argument((*f).filename, (u32)(use.line), 1u);
                 *ok = false;
             }
             continue;
@@ -536,15 +592,13 @@ static fn VexOverseer_checkAnnotUses(readonly VexOverseer *ov, readonly VexFile 
         if (VexOverseer_isBuiltinAnnot(use.name)) {
             if ((VexStr_equalsC(use.name, "primitive") || VexStr_equalsC(use.name, "intrinsic")) &&
                 !((*f).packageName.len >= 5u && memcmp((*f).packageName.data, "core.", 5u) == 0)) {
-                fprintf(stderr,
-                        "%s:%u: annotation error [ANNOT-VIS]: internal annotation '#%.*s' is only permitted inside 'core.*' packages\n",
-                        (*f).filename, use.line,
-                        (i32) use.name.len, use.name.data);
+                vex_err_annot_vis_internal_annotation_only_permitted_inside((*f).filename, (u32)(use.line), VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)));
                 *ok = false;
             }
             continue;
         }
         u32 matches = 0u;
+        readonly VexAnnotationItem *singleItem = nullptr;
         for (bytes imp = 0u; imp < (*f).importCount; imp++) {
             readonly VexFile *ic = vex_overseer_find_class(ov, (*f).imports[imp].className);
             if (!ic) {
@@ -553,20 +607,21 @@ static fn VexOverseer_checkAnnotUses(readonly VexOverseer *ov, readonly VexFile 
             for (bytes k = 0u; k < (*ic).annotationCount; k++) {
                 if (VexStr_equals((*ic).annotations[k].name, use.name)) {
                     matches = matches + 1u;
+                    singleItem = &(*ic).annotations[k];
                 }
             }
         }
         for (bytes k = 0u; k < (*f).annotationCount; k++) {
             if (VexStr_equals((*f).annotations[k].name, use.name)) {
                 matches = matches + 1u;
+                singleItem = &(*f).annotations[k];
             }
         }
         if (matches > 1u) {
-            fprintf(stderr,
-                    "%s:%u: annotation error [ANNOT]: ambiguous '#%.*s' across imports; qualify as #ClassName.%.*s\n",
-                    (*f).filename, use.line,
-                    (i32) use.name.len, use.name.data,
-                    (i32) use.name.len, use.name.data);
+            vex_err_annot_ambiguous_across_imports_qualify_classname((*f).filename, (u32)(use.line), VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)), VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)));
+            *ok = false;
+        } else if (matches == 1u && singleItem && use.argCount != (*singleItem).paramCount) {
+            vex_err_annot_arg_invalid_argument((*f).filename, (u32)(use.line), 1u);
             *ok = false;
         }
     }
@@ -1022,8 +1077,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                 continue;
             }
             if (VexOverseer_samePathCaseInsensitive(files[i].filename, files[j].filename)) {
-                fprintf(stderr, "%s: error [NAME]: case-insensitive duplicate file collision with '%s'\n",
-                        files[j].filename, files[i].filename);
+                vex_err_name_case_insensitive_duplicate_file_collision(files[j].filename, files[i].filename);
                 ok = false;
             }
         }
@@ -1037,43 +1091,21 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
             !VexOverseer_filenameMatchesClass((*f).filename, (*f).className) &&
             !((*f).primitiveAlias.len > 0u &&
               VexOverseer_filenameMatchesClass((*f).filename, (*f).primitiveAlias))) {
-            fprintf(stderr, "%s: error [NAME]: filename must match class '%.*s' case-sensitively\n",
-                    (*f).filename, (i32) (*f).className.len, (*f).className.data);
+            vex_err_name_filename_must_match_class_case((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
             ok = false;
         }
 
         if (VexOverseer_isReservedPrimitive((*f).className)) {
-            fprintf(stderr, "%s: lexical error [LEX-004]: class '%.*s' shadows reserved primitive type\n",
-                    (*f).filename, (i32) (*f).className.len, (*f).className.data);
+            vex_err_lex_004_class_shadows_reserved_primitive_type((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
             ok = false;
-        }
-        if ((*f).className.len > 0u && !isupper((unsigned char) (*f).className.data[0])) {
-            fprintf(stderr, "%s: naming error [NAME-CONV]: class name '%.*s' must be PascalCase (start with uppercase letter)\n",
-                    (*f).filename, (i32) (*f).className.len, (*f).className.data);
-            ok = false;
-        }
-        if ((*f).isPrimitive && (*f).primitiveAlias.len > 0u &&
-            !islower((unsigned char) (*f).primitiveAlias.data[0])) {
-            fprintf(stderr, "%s: naming error [NAME-CONV]: #primitive alias '%.*s' must be lowercase\n",
-                    (*f).filename, (i32) (*f).primitiveAlias.len, (*f).primitiveAlias.data);
-            ok = false;
-        }
-        for (bytes en = 0u; en < (*f).enumCount; en++) {
-            VexStr ename = (*f).enums[en].name;
-            if (ename.len > 0u && !isupper((unsigned char) ename.data[0])) {
-                fprintf(stderr, "%s: naming error [NAME-CONV]: enum name '%.*s' must be PascalCase (start with uppercase letter)\n",
-                        (*f).filename, (i32) ename.len, ename.data);
-                ok = false;
-            }
         }
 
+
         if (!VexOverseer_packageValidFormat((*f).packageName)) {
-            fprintf(stderr, "%s: package error [PKG]: invalid #package format '%.*s'\n",
-                    (*f).filename, (i32) (*f).packageName.len, (*f).packageName.data);
+            vex_err_pkg_invalid_package_format((*f).filename, VexStr_fromParts((*f).packageName.data, (bytes)((i32) (*f).packageName.len)));
             ok = false;
         } else if (!VexOverseer_packageMatchesPath((*f).filename, (*f).packageName)) {
-            fprintf(stderr, "%s: package error [PKG]: #package '%.*s' does not match directory path\n",
-                    (*f).filename, (i32) (*f).packageName.len, (*f).packageName.data);
+            vex_err_pkg_package_does_not_match_directory((*f).filename, VexStr_fromParts((*f).packageName.data, (bytes)((i32) (*f).packageName.len)));
             ok = false;
         }
 
@@ -1081,22 +1113,16 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
             readonly VexFile *ic = vex_overseer_find_class(ov, (*f).imports[imp].className);
             if (ic && ic != f) {
                 if ((*ic).isPrivate) {
-                    fprintf(stderr, "%s:%u: visibility error [VIS]: cannot import private class '%.*s'\n",
-                            (*f).filename, (*f).imports[imp].line,
-                            (i32) (*ic).className.len, (*ic).className.data);
+                    vex_err_vis_cannot_import_private_class((*f).filename, (u32)((*f).imports[imp].line), VexStr_fromParts((*ic).className.data, (bytes)((i32) (*ic).className.len)));
                     ok = false;
                 } else if ((*ic).isInternal && !VexStr_equals((*f).packageName, (*ic).packageName)) {
-                    fprintf(stderr, "%s:%u: visibility error [VIS]: cannot import internal class '%.*s' from another package\n",
-                            (*f).filename, (*f).imports[imp].line,
-                            (i32) (*ic).className.len, (*ic).className.data);
+                    vex_err_vis_cannot_import_internal_class_another((*f).filename, (u32)((*f).imports[imp].line), VexStr_fromParts((*ic).className.data, (bytes)((i32) (*ic).className.len)));
                     ok = false;
                 }
             }
             for (bytes j = imp + 1u; j < (*f).importCount; j++) {
                 if (VexStr_equals((*f).imports[imp].path, (*f).imports[j].path)) {
-                    fprintf(stderr, "%s:%u: package error [PKG]: duplicate #import '%.*s'\n",
-                            (*f).filename, (*f).imports[j].line,
-                            (i32) (*f).imports[j].path.len, (*f).imports[j].path.data);
+                    vex_err_pkg_duplicate_import((*f).filename, (u32)((*f).imports[j].line), VexStr_fromParts((*f).imports[j].path.data, (bytes)((i32) (*f).imports[j].path.len)));
                     ok = false;
                 }
             }
@@ -1105,46 +1131,37 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
         VexOverseer_checkAnnotUses(ov, f, (*f).annots, (*f).annotCount, &ok);
 
         if ((*f).isAbstract && (*f).isFinal) {
-            fprintf(stderr, "%s: error [ABSTRACT]: class '%.*s' cannot be both abstract and final\n",
-                    (*f).filename, (i32) (*f).className.len, (*f).className.data);
+            vex_err_abstract_class_cannot_both_abstract_final((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
             ok = false;
         }
         if ((*f).isPrimitive && (*f).isAbstract) {
-            fprintf(stderr, "%s: primitive error [PRIMITIVE]: #primitive class '%.*s' cannot be abstract\n",
-                    (*f).filename, (i32) (*f).className.len, (*f).className.data);
+            vex_err_primitive_primitive_class_cannot_abstract((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
             ok = false;
         }
         if ((*f).isPrimitive && (*f).parentName.len > 0u) {
-            fprintf(stderr, "%s: primitive error [PRIMITIVE]: #primitive class '%.*s' cannot inherit from '%.*s'\n",
-                    (*f).filename, (i32) (*f).className.len, (*f).className.data,
-                    (i32) (*f).parentName.len, (*f).parentName.data);
+            vex_err_primitive_primitive_class_cannot_inherit((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*f).parentName.data, (bytes)((i32) (*f).parentName.len)));
             ok = false;
         }
 
         if ((*f).parentName.len > 0u) {
             parent = vex_overseer_find_class(ov, (*f).parentName);
             if (!parent) {
-                fprintf(stderr, "%s: error: parent class '%.*s' not found in build units\n",
-                        (*f).filename, (i32) (*f).parentName.len, (*f).parentName.data);
+                vex_err_inherit_parent_parent_class_not_found_build((*f).filename, VexStr_fromParts((*f).parentName.data, (bytes)((i32) (*f).parentName.len)));
                 ok = false;
             } else if ((*parent).isPrimitive) {
-                fprintf(stderr, "%s: primitive error [PRIMITIVE]: cannot inherit from #primitive class '%.*s'\n",
-                        (*f).filename, (i32) (*parent).className.len, (*parent).className.data);
+                vex_err_primitive_cannot_inherit_primitive_class((*f).filename, VexStr_fromParts((*parent).className.data, (bytes)((i32) (*parent).className.len)));
                 ok = false;
             } else if ((*parent).isFinal) {
-                fprintf(stderr, "%s: error [FINAL]: cannot inherit from final class '%.*s'\n",
-                        (*f).filename, (i32) (*parent).className.len, (*parent).className.data);
+                vex_err_final_cannot_inherit_final_class((*f).filename, VexStr_fromParts((*parent).className.data, (bytes)((i32) (*parent).className.len)));
                 ok = false;
             } else if (!(*parent).isAbstract) {
-                fprintf(stderr, "%s: error [INHERIT]: cannot inherit from non-abstract class '%.*s'; declare it 'abstract class'\n",
-                        (*f).filename, (i32) (*parent).className.len, (*parent).className.data);
+                vex_err_inherit_cannot_inherit_non_abstract_class((*f).filename, VexStr_fromParts((*parent).className.data, (bytes)((i32) (*parent).className.len)));
                 ok = false;
             } else {
                 readonly VexFile *walk = parent;
                 for (bytes hop = 0u; walk && hop <= fileCount; hop++) {
                     if (walk == f) {
-                        fprintf(stderr, "%s: error [CYCLE]: circular inheritance cycle involving '%.*s'\n",
-                                (*f).filename, (i32) (*f).className.len, (*f).className.data);
+                        vex_err_cycle_circular_inheritance_cycle_involving((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
                         ok = false;
                         break;
                     }
@@ -1159,12 +1176,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                         for (bytes am = 0u; am < (*anc).methodCount; am++) {
                             if ((*anc).methods[am].isAbstract &&
                                 !vex_overseer_find_method(f, (*anc).methods[am].name)) {
-                                fprintf(stderr,
-                                        "%s: error [ABSTRACT]: concrete class '%.*s' must implement abstract method '%.*s' from '%.*s'\n",
-                                        (*f).filename,
-                                        (i32) (*f).className.len, (*f).className.data,
-                                        (i32) (*anc).methods[am].name.len, (*anc).methods[am].name.data,
-                                        (i32) (*anc).className.len, (*anc).className.data);
+                                vex_err_abstract_concrete_class_must_implement_abstract((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*anc).methods[am].name.data, (bytes)((i32) (*anc).methods[am].name.len)), VexStr_fromParts((*anc).className.data, (bytes)((i32) (*anc).className.len)));
                                 ok = false;
                             }
                         }
@@ -1178,28 +1190,15 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
         }
 
         if ((*f).inheritsStruct && (*f).parentName.len == 0u) {
-            fprintf(stderr, "%s: error: 'inherits' inside struct requires a parent class\n",
-                    (*f).filename);
+            vex_err_inherit_parent_inherits_inside_struct_requires_parent((*f).filename);
             ok = false;
         }
 
         for (bytes gp = 0u; gp < (*f).genericParamCount; gp++) {
             VexStr gpName = (*f).genericParams[gp];
-            if (!VexOverseer_isPascalCaseIdent(gpName)) {
-                fprintf(stderr,
-                        "%s: generic error [GENERIC-NAME]: generic type parameter '%.*s' in '%.*s' must use PascalCase (start with an uppercase letter)\n",
-                        (*f).filename,
-                        (i32) gpName.len, gpName.data,
-                        (i32) (*f).className.len, (*f).className.data);
-                ok = false;
-            }
             for (bytes gp2 = gp + 1u; gp2 < (*f).genericParamCount; gp2++) {
                 if (VexStr_equals(gpName, (*f).genericParams[gp2])) {
-                    fprintf(stderr,
-                            "%s: generic error [GENERIC]: duplicate generic type parameter '%.*s' in '%.*s'\n",
-                            (*f).filename,
-                            (i32) gpName.len, gpName.data,
-                            (i32) (*f).className.len, (*f).className.data);
+                    vex_err_generic_duplicate_generic_type_parameter((*f).filename, VexStr_fromParts(gpName.data, (bytes)((i32) gpName.len)), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
                     ok = false;
                 }
             }
@@ -1208,12 +1207,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                 if (outerCls) {
                     for (bytes og = 0u; og < (*outerCls).genericParamCount; og++) {
                         if (VexStr_equals(gpName, (*outerCls).genericParams[og])) {
-                            fprintf(stderr,
-                                    "%s: generic error [GENERIC]: nested class '%.*s' generic parameter '%.*s' shadows outer class '%.*s' generic parameter\n",
-                                    (*f).filename,
-                                    (i32) (*f).className.len, (*f).className.data,
-                                    (i32) gpName.len, gpName.data,
-                                    (i32) (*outerCls).className.len, (*outerCls).className.data);
+                            vex_err_generic_nested_class_generic_parameter_shadows((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts(gpName.data, (bytes)((i32) gpName.len)), VexStr_fromParts((*outerCls).className.data, (bytes)((i32) (*outerCls).className.len)));
                             ok = false;
                         }
                     }
@@ -1226,10 +1220,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
             for (bytes v1 = 0u; v1 < (*ed).variantCount; v1++) {
                 for (bytes v2 = v1 + 1u; v2 < (*ed).variantCount; v2++) {
                     if (VexStr_equals((*ed).variants[v1], (*ed).variants[v2])) {
-                        fprintf(stderr, "%s:%u: enum error [ENUM]: duplicate enum variant '%.*s' in '%.*s'\n",
-                                (*f).filename, (*ed).line,
-                                (i32) (*ed).variants[v2].len, (*ed).variants[v2].data,
-                                (i32) (*ed).name.len, (*ed).name.data);
+                        vex_err_enum_duplicate_enum_variant((*f).filename, (u32)((*ed).line), VexStr_fromParts((*ed).variants[v2].data, (bytes)((i32) (*ed).variants[v2].len)), VexStr_fromParts((*ed).name.data, (bytes)((i32) (*ed).name.len)));
                         ok = false;
                     }
                 }
@@ -1239,18 +1230,13 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
         for (bytes mi = 0u; mi < (*f).modVarCount; mi++) {
             readonly VexModuleVar *mv = &(*f).modVars[mi];
             if ((*mv).isAtomic && !VexOverseer_isScalarAtomicType((*mv).typeName, (*mv).isSlice)) {
-                fprintf(stderr, "%s:%u: atomic error [ATOMIC]: atomic is only valid on scalar numeric/bool types, not '%.*s%s'\n",
-                        (*f).filename, (*mv).line,
-                        (i32) (*mv).typeName.len, (*mv).typeName.data,
-                        (*mv).isSlice ? "[]" : "");
+                vex_err_atomic_atomic_only_valid_scalar_numeric_file_line((*f).filename, (u32)((*mv).line), VexStr_fromParts((*mv).typeName.data, (bytes)((i32) (*mv).typeName.len)), (*mv).isSlice ? "[]" : "");
                 ok = false;
             }
             if ((*mv).genericArgCount > 0u) {
                 for (bytes ga = 0u; ga < (*mv).genericArgCount; ga++) {
                     if (VexStr_equalsC((*mv).genericArgs[ga], "any") || VexStr_equalsC((*mv).genericArgs[ga], "any[]")) {
-                        fprintf(stderr, "%s:%u: generic error [GENERIC]: 'any' is an opaque pointer, not a concrete type, and cannot be used as a generic type argument in '%.*s<...>'\n",
-                                (*f).filename, (*mv).line,
-                                (i32) (*mv).typeName.len, (*mv).typeName.data);
+                        vex_err_generic_any_opaque_pointer_not_concrete_file_line((*f).filename, (u32)((*mv).line), VexStr_fromParts((*mv).typeName.data, (bytes)((i32) (*mv).typeName.len)));
                         ok = false;
                     }
                 }
@@ -1259,10 +1245,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                                            ? ((*mv).genericArgCount + 1u < (*gc).genericParamCount)
                                            : ((*gc).genericParamCount != (*mv).genericArgCount));
                 if (arityBad) {
-                    fprintf(stderr, "%s:%u: generic error [GENERIC]: class '%.*s' expects %zu generic type argument(s), got %zu\n",
-                            (*f).filename, (*mv).line,
-                            (i32) (*gc).className.len, (*gc).className.data,
-                            (*gc).genericParamCount, (*mv).genericArgCount);
+                    vex_err_generic_class_expects_generic_type_argument_file_line((*f).filename, (u32)((*mv).line), VexStr_fromParts((*gc).className.data, (bytes)((i32) (*gc).className.len)), (bytes)((*gc).genericParamCount), (bytes)((*mv).genericArgCount));
                     ok = false;
                 }
                 VexOverseer_checkGenericHandleBounds(ov, f, (*mv).typeName, (*mv).genericArgs,
@@ -1273,33 +1256,22 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
         for (bytes fi = 0u; fi < (*f).fieldCount; fi++) {
             if ((*f).isPrimitive && !(*f).fields[fi].isSlice &&
                 VexStr_equals((*f).fields[fi].typeName, (*f).className)) {
-                fprintf(stderr, "%s:%u: primitive error [PRIMITIVE]: #primitive class '%.*s' cannot contain direct recursive self-field '%.*s'\n",
-                        (*f).filename, (*f).fields[fi].line,
-                        (i32) (*f).className.len, (*f).className.data,
-                        (i32) (*f).fields[fi].name.len, (*f).fields[fi].name.data);
+                vex_err_primitive_primitive_class_cannot_contain_direct((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*f).fields[fi].name.data, (bytes)((i32) (*f).fields[fi].name.len)));
                 ok = false;
             }
             if (VexOverseer_isReservedPrimitive((*f).fields[fi].name)) {
-                fprintf(stderr, "%s:%u: lexical error [LEX-004]: field '%.*s' shadows reserved primitive\n",
-                        (*f).filename, (*f).fields[fi].line,
-                        (i32) (*f).fields[fi].name.len, (*f).fields[fi].name.data);
+                vex_err_lex_004_field_shadows_reserved_primitive((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*f).fields[fi].name.data, (bytes)((i32) (*f).fields[fi].name.len)));
                 ok = false;
             }
             if ((*f).fields[fi].isAtomic &&
                 !VexOverseer_isScalarAtomicType((*f).fields[fi].typeName, (*f).fields[fi].isSlice)) {
-                fprintf(stderr, "%s:%u: atomic error [ATOMIC]: atomic field '%.*s' requires scalar numeric/bool type, not '%.*s%s'\n",
-                        (*f).filename, (*f).fields[fi].line,
-                        (i32) (*f).fields[fi].name.len, (*f).fields[fi].name.data,
-                        (i32) (*f).fields[fi].typeName.len, (*f).fields[fi].typeName.data,
-                        (*f).fields[fi].isSlice ? "[]" : "");
+                vex_err_atomic_atomic_field_requires_scalar_numeric((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*f).fields[fi].name.data, (bytes)((i32) (*f).fields[fi].name.len)), VexStr_fromParts((*f).fields[fi].typeName.data, (bytes)((i32) (*f).fields[fi].typeName.len)), (*f).fields[fi].isSlice ? "[]" : "");
                 ok = false;
             }
             if ((*f).fields[fi].genericArgCount > 0u) {
                 for (bytes ga = 0u; ga < (*f).fields[fi].genericArgCount; ga++) {
                     if (VexStr_equalsC((*f).fields[fi].genericArgs[ga], "any") || VexStr_equalsC((*f).fields[fi].genericArgs[ga], "any[]")) {
-                        fprintf(stderr, "%s:%u: generic error [GENERIC]: 'any' is an opaque pointer, not a concrete type, and cannot be used as a generic type argument in '%.*s<...>'\n",
-                                (*f).filename, (*f).fields[fi].line,
-                                (i32) (*f).fields[fi].typeName.len, (*f).fields[fi].typeName.data);
+                        vex_err_generic_any_opaque_pointer_not_concrete_file_line((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*f).fields[fi].typeName.data, (bytes)((i32) (*f).fields[fi].typeName.len)));
                         ok = false;
                     }
                 }
@@ -1308,10 +1280,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                                            ? ((*f).fields[fi].genericArgCount + 1u < (*gc).genericParamCount)
                                            : ((*gc).genericParamCount != (*f).fields[fi].genericArgCount));
                 if (arityBad) {
-                    fprintf(stderr, "%s:%u: generic error [GENERIC]: class '%.*s' expects %zu generic type argument(s), got %zu\n",
-                            (*f).filename, (*f).fields[fi].line,
-                            (i32) (*gc).className.len, (*gc).className.data,
-                            (*gc).genericParamCount, (*f).fields[fi].genericArgCount);
+                    vex_err_generic_class_expects_generic_type_argument_file_line((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*gc).className.data, (bytes)((i32) (*gc).className.len)), (bytes)((*gc).genericParamCount), (bytes)((*f).fields[fi].genericArgCount));
                     ok = false;
                 }
                 VexOverseer_checkGenericHandleBounds(ov, f, (*f).fields[fi].typeName,
@@ -1321,10 +1290,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
             }
             for (bytes fj = fi + 1u; fj < (*f).fieldCount; fj++) {
                 if (VexStr_equals((*f).fields[fi].name, (*f).fields[fj].name)) {
-                    fprintf(stderr, "%s:%u: scope error [SCOPE]: duplicate struct field '%.*s' in '%.*s'\n",
-                            (*f).filename, (*f).fields[fj].line,
-                            (i32) (*f).fields[fj].name.len, (*f).fields[fj].name.data,
-                            (i32) (*f).className.len, (*f).className.data);
+                    vex_err_scope_duplicate_struct_field((*f).filename, (u32)((*f).fields[fj].line), VexStr_fromParts((*f).fields[fj].name.data, (bytes)((i32) (*f).fields[fj].name.len)), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
                     ok = false;
                 }
             }
@@ -1334,54 +1300,39 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
             readonly VexMethod *meth = &(*f).methods[m];
             VexOverseer_checkAnnotUses(ov, f, (*meth).annots, (*meth).annotCount, &ok);
             if ((*meth).isIntrinsic && ((*meth).isAbstract || (*meth).isGetter || (*meth).isSetter)) {
-                fprintf(stderr, "%s:%u: annotation error [INTRINSIC]: #intrinsic cannot be combined with abstract, #getter, or #setter on '%.*s'\n",
-                        (*f).filename, (*meth).line,
-                        (i32) (*meth).name.len, (*meth).name.data);
+                vex_err_intrinsic_intrinsic_cannot_combined_abstract_getter((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)));
                 ok = false;
             }
             if ((*meth).isPrimitive && (!(*meth).isIntrinsic || !(*meth).isPrivate)) {
-                fprintf(stderr, "%s:%u: annotation error [PRIMITIVE]: #primitive method '%.*s' must also be #intrinsic and private\n",
-                        (*f).filename, (*meth).line,
-                        (i32) (*meth).name.len, (*meth).name.data);
+                vex_err_primitive_primitive_method_must_also_intrinsic((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)));
                 ok = false;
             }
             if ((*meth).isGetter && (*meth).isSetter) {
-                fprintf(stderr, "%s:%u: annotation error [GETTER]: method '%.*s' cannot be both #getter and #setter\n",
-                        (*f).filename, (*meth).line,
-                        (i32) (*meth).name.len, (*meth).name.data);
+                vex_err_getter_method_cannot_both_getter_setter((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)));
                 ok = false;
             }
             if ((*meth).isGetter) {
                 if ((*meth).isAbstract || !(*meth).hasSelf || (*meth).returnType.len == 0u ||
                     VexStr_equalsC((*meth).returnType, "fn")) {
-                    fprintf(stderr, "%s:%u: annotation error [GETTER]: #getter '%.*s' must be a non-abstract instance method returning a value\n",
-                            (*f).filename, (*meth).line,
-                            (i32) (*meth).name.len, (*meth).name.data);
+                    vex_err_getter_getter_must_non_abstract_instance((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)));
                     ok = false;
                 }
             }
             if ((*meth).isSetter) {
                 if ((*meth).isAbstract || !(*meth).hasSelf || (*meth).paramCount < 2u) {
-                    fprintf(stderr, "%s:%u: annotation error [SETTER]: #setter '%.*s' must be a non-abstract instance method with at least one value parameter\n",
-                            (*f).filename, (*meth).line,
-                            (i32) (*meth).name.len, (*meth).name.data);
+                    vex_err_setter_setter_must_non_abstract_instance((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)));
                     ok = false;
                 }
             }
             for (bytes vp = 0u; vp < (*meth).paramCount; vp++) {
                 if ((*meth).params[vp].isVariadic && vp + 1u < (*meth).paramCount) {
-                    fprintf(stderr,
-                            "%s:%u: varargs error [VARARGS]: variadic parameter must be the last parameter in '%.*s'\n",
-                            (*f).filename, (*meth).params[vp].line,
-                            (i32) (*meth).name.len, (*meth).name.data);
+                    vex_err_varargs_variadic_parameter_must_last_parameter((*f).filename, (u32)((*meth).params[vp].line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)));
                     ok = false;
                 }
                 if ((*meth).params[vp].genericArgCount > 0u) {
                     for (bytes ga = 0u; ga < (*meth).params[vp].genericArgCount; ga++) {
                         if (VexStr_equalsC((*meth).params[vp].genericArgs[ga], "any") || VexStr_equalsC((*meth).params[vp].genericArgs[ga], "any[]")) {
-                            fprintf(stderr, "%s:%u: generic error [GENERIC]: 'any' is an opaque pointer, not a concrete type, and cannot be used as a generic type argument in '%.*s<...>'\n",
-                                    (*f).filename, (*meth).params[vp].line,
-                                    (i32) (*meth).params[vp].typeName.len, (*meth).params[vp].typeName.data);
+                            vex_err_generic_any_opaque_pointer_not_concrete_file_line((*f).filename, (u32)((*meth).params[vp].line), VexStr_fromParts((*meth).params[vp].typeName.data, (bytes)((i32) (*meth).params[vp].typeName.len)));
                             ok = false;
                         }
                     }
@@ -1390,10 +1341,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                                                ? ((*meth).params[vp].genericArgCount + 1u < (*gc).genericParamCount)
                                                : ((*gc).genericParamCount != (*meth).params[vp].genericArgCount));
                     if (arityBad) {
-                        fprintf(stderr, "%s:%u: generic error [GENERIC]: class '%.*s' expects %zu generic type argument(s), got %zu\n",
-                                (*f).filename, (*meth).params[vp].line,
-                                (i32) (*gc).className.len, (*gc).className.data,
-                                (*gc).genericParamCount, (*meth).params[vp].genericArgCount);
+                        vex_err_generic_class_expects_generic_type_argument_file_line((*f).filename, (u32)((*meth).params[vp].line), VexStr_fromParts((*gc).className.data, (bytes)((i32) (*gc).className.len)), (bytes)((*gc).genericParamCount), (bytes)((*meth).params[vp].genericArgCount));
                         ok = false;
                     }
                     VexOverseer_checkGenericHandleBounds(ov, f, (*meth).params[vp].typeName,
@@ -1403,17 +1351,13 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                 }
                 if ((*meth).params[vp].isAtomic &&
                     !VexOverseer_isScalarAtomicType((*meth).params[vp].typeName, (*meth).params[vp].isSlice)) {
-                    fprintf(stderr, "%s:%u: atomic error [ATOMIC]: atomic parameter '%.*s' requires scalar numeric/bool type\n",
-                            (*f).filename, (*meth).params[vp].line,
-                            (i32) (*meth).params[vp].name.len, (*meth).params[vp].name.data);
+                    vex_err_atomic_atomic_parameter_requires_scalar_numeric((*f).filename, (u32)((*meth).params[vp].line), VexStr_fromParts((*meth).params[vp].name.data, (bytes)((i32) (*meth).params[vp].name.len)));
                     ok = false;
                 }
             }
             for (bytes ga = 0u; ga < (*meth).returnGenericArgCount; ga++) {
                 if (VexStr_equalsC((*meth).returnGenericArgs[ga], "any") || VexStr_equalsC((*meth).returnGenericArgs[ga], "any[]")) {
-                    fprintf(stderr, "%s:%u: generic error [GENERIC]: 'any' is an opaque pointer, not a concrete type, and cannot be used as a generic type argument in '%.*s<...>'\n",
-                            (*f).filename, (*meth).line,
-                            (i32) (*meth).returnType.len, (*meth).returnType.data);
+                    vex_err_generic_any_opaque_pointer_not_concrete_file_line((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).returnType.data, (bytes)((i32) (*meth).returnType.len)));
                     ok = false;
                 }
             }
@@ -1439,11 +1383,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                             }
                         }
                         if (sameSig) {
-                            fprintf(stderr,
-                                    "%s:%u: overload error [OVERLOAD]: duplicate method '%.*s.%.*s' with identical parameter signature\n",
-                                    (*f).filename, (*other).line,
-                                    (i32) (*f).className.len, (*f).className.data,
-                                    (i32) (*other).name.len, (*other).name.data);
+                            vex_err_overload_duplicate_method_identical_parameter_signature((*f).filename, (u32)((*other).line), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*other).name.data, (bytes)((i32) (*other).name.len)));
                             ok = false;
                         }
                     }
@@ -1451,36 +1391,25 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
             }
             if (!(*meth).isIntrinsic && !(*meth).isAbstract && (*meth).isOverride) {
                 if (!parent) {
-                    fprintf(stderr, "%s:%u: override error [OVERRIDE]: #override on '%.*s' without a parent class\n",
-                            (*f).filename, (*meth).line, (i32) (*meth).name.len, (*meth).name.data);
+                    vex_err_override_override_without_parent_class((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)));
                     ok = false;
                 } else {
                     readonly VexMethod *pm = vex_overseer_find_method_ancestors(ov, parent, (*meth).name, nullptr);
                     if (!pm) {
-                        fprintf(stderr, "%s:%u: override error [OVERRIDE]: #override '%.*s' not found in parent class '%.*s'\n",
-                                (*f).filename, (*meth).line,
-                                (i32) (*meth).name.len, (*meth).name.data,
-                                (i32) (*parent).className.len, (*parent).className.data);
+                        vex_err_override_override_not_found_parent_class((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)), VexStr_fromParts((*parent).className.data, (bytes)((i32) (*parent).className.len)));
                         ok = false;
                     } else if ((*pm).isFinal) {
-                        fprintf(stderr, "%s:%u: error [FINAL]: cannot #override final method '%.*s' from '%.*s'\n",
-                                (*f).filename, (*meth).line,
-                                (i32) (*meth).name.len, (*meth).name.data,
-                                (i32) (*parent).className.len, (*parent).className.data);
+                        vex_err_final_cannot_override_final_method((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)), VexStr_fromParts((*parent).className.data, (bytes)((i32) (*parent).className.len)));
                         ok = false;
                     } else if (!VexOverseer_methodSigsMatch(meth, pm)) {
-                        fprintf(stderr, "%s:%u: override error [OVERRIDE]: #override '%.*s' signature does not match parent method\n",
-                                (*f).filename, (*meth).line,
-                                (i32) (*meth).name.len, (*meth).name.data);
+                        vex_err_override_override_signature_does_not_match((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)));
                         ok = false;
                     }
                 }
             }
             if ((*meth).isConstruct) {
                 if (!(*f).hasStruct) {
-                    fprintf(stderr, "%s:%u: constructor error [CTOR]: construct(...) requires a struct {} block in '%.*s'\n",
-                            (*f).filename, (*meth).line,
-                            (i32) (*f).className.len, (*f).className.data);
+                    vex_err_ctor_construct_requires_struct_block((*f).filename, (u32)((*meth).line), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
                     ok = false;
                 }
                 for (bytes k = m + 1u; k < (*f).methodCount; k++) {
@@ -1488,8 +1417,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                     if ((*other).isConstruct &&
                         (*other).paramCount == (*meth).paramCount &&
                         (*other).isVariadic == (*meth).isVariadic) {
-                        fprintf(stderr, "%s:%u: constructor error [CTOR]: duplicate construct(...) with %zu parameter(s)\n",
-                                (*f).filename, (*other).line, (*meth).paramCount);
+                        vex_err_ctor_duplicate_construct_parameter((*f).filename, (u32)((*other).line), (bytes)((*meth).paramCount));
                         ok = false;
                     }
                 }
@@ -1511,9 +1439,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                 }
             }
             if (!hasPrimCall) {
-                fprintf(stderr, "%s: primitive error [PRIMITIVE]: single-value #primitive class '%.*s' must declare '#primitive #intrinsic private T call(self);'\n",
-                        (*f).filename,
-                        (i32) (*f).className.len, (*f).className.data);
+                vex_err_primitive_single_value_primitive_class_must((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
                 ok = false;
             }
         }

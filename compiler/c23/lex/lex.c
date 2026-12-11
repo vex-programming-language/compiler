@@ -1,4 +1,4 @@
-#include "vex_lex.h"
+#include "lex/lex.h"
 
 #include <ctype.h>
 
@@ -23,41 +23,9 @@ static bool VexLex_push(VexCompilerArena *arena, VexTokenList *list, VexToken to
     return true;
 }
 
-static bool VexLex_matchKw(string s, bytes len, string kw)
-{
-    if (strlen(kw) != len) {
-        return false;
-    }
-    return memcmp(s, kw, len) == 0;
-}
-
 static VexTokenKind VexLex_classifyIdent(string s, bytes len)
 {
-    if (VexLex_matchKw(s, len, "class")) { return VEX_TOK_KW_CLASS; }
-    if (VexLex_matchKw(s, len, "abstract")) { return VEX_TOK_KW_ABSTRACT; }
-    if (VexLex_matchKw(s, len, "struct")) { return VEX_TOK_KW_STRUCT; }
-    if (VexLex_matchKw(s, len, "internal")) { return VEX_TOK_KW_INTERNAL; }
-    if (VexLex_matchKw(s, len, "private")) { return VEX_TOK_KW_PRIVATE; }
-    if (VexLex_matchKw(s, len, "atomic")) { return VEX_TOK_KW_ATOMIC; }
-    if (VexLex_matchKw(s, len, "construct")) { return VEX_TOK_KW_CONSTRUCT; }
-    if (VexLex_matchKw(s, len, "deconstruct")) { return VEX_TOK_KW_DECONSTRUCT; }
-    if (VexLex_matchKw(s, len, "extern")) { return VEX_TOK_KW_EXTERN; }
-    if (VexLex_matchKw(s, len, "fn")) { return VEX_TOK_KW_FN; }
-    if (VexLex_matchKw(s, len, "self")) { return VEX_TOK_KW_SELF; }
-    if (VexLex_matchKw(s, len, "return")) { return VEX_TOK_KW_RETURN; }
-    if (VexLex_matchKw(s, len, "if")) { return VEX_TOK_KW_IF; }
-    if (VexLex_matchKw(s, len, "else")) { return VEX_TOK_KW_ELSE; }
-    if (VexLex_matchKw(s, len, "while")) { return VEX_TOK_KW_WHILE; }
-    if (VexLex_matchKw(s, len, "for")) { return VEX_TOK_KW_FOR; }
-    if (VexLex_matchKw(s, len, "switch")) { return VEX_TOK_KW_SWITCH; }
-    if (VexLex_matchKw(s, len, "case")) { return VEX_TOK_KW_CASE; }
-    if (VexLex_matchKw(s, len, "default")) { return VEX_TOK_KW_DEFAULT; }
-    if (VexLex_matchKw(s, len, "break")) { return VEX_TOK_KW_BREAK; }
-    if (VexLex_matchKw(s, len, "continue")) { return VEX_TOK_KW_CONTINUE; }
-    if (VexLex_matchKw(s, len, "true")) { return VEX_TOK_KW_TRUE; }
-    if (VexLex_matchKw(s, len, "false")) { return VEX_TOK_KW_FALSE; }
-    if (VexLex_matchKw(s, len, "null")) { return VEX_TOK_KW_NULL; }
-    return VEX_TOK_IDENT;
+    return Grammar_classifyIdent(s, len);
 }
 
 static VexToken VexLex_makeToken(VexTokenKind kind, string start, bytes len, u32 line, u32 col)
@@ -255,18 +223,15 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
             p = p + 1;
             col = col + 1u;
             string name = p;
-            while (isalnum((unsigned char) *p) || *p == '_') {
+            while (p < end && (isalnum((unsigned char) *p) || *p == '_')) {
                 p = p + 1;
                 col = col + 1u;
             }
             bytes nlen = (bytes) (p - name);
             VexTokenKind kind = VEX_TOK_DIR_ANNOTATION;
-            if (VexLex_matchKw(name, nlen, "package")) {
-                kind = VEX_TOK_DIR_PACKAGE;
-            } else if (VexLex_matchKw(name, nlen, "import")) {
-                kind = VEX_TOK_DIR_IMPORT;
-            } else if (VexLex_matchKw(name, nlen, "override")) {
-                kind = VEX_TOK_DIR_OVERRIDE;
+            readonly KeywordRule *dirRule = Grammar_findDirective(name, nlen);
+            if (dirRule) {
+                kind = (*dirRule).token;
             } else if (nlen == 0u) {
                 vex_err_lex_012_expected_directive_annotation_name_after(filename, (u32)(startLine), (u32)(startCol));
                 kind = VEX_TOK_ERROR;
@@ -553,21 +518,11 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
         }
 
         if (isalpha((unsigned char) c) || c == '_') {
-            while (isalnum((unsigned char) *p) || *p == '_') {
+            while (p < end && (isalnum((unsigned char) *p) || *p == '_')) {
                 p = p + 1;
                 col = col + 1u;
             }
             bytes len = (bytes) (p - start);
-            if (VexLex_matchKw(start, len, "public") ||
-                VexLex_matchKw(start, len, "interface") ||
-                VexLex_matchKw(start, len, "inherits") ||
-                VexLex_matchKw(start, len, "annotation") ||
-                VexLex_matchKw(start, len, "do") ||
-                VexLex_matchKw(start, len, "sizeof") ||
-                VexLex_matchKw(start, len, "push_context")) {
-                vex_err_lex_008_keyword_removed_vex_lang(filename, (u32)(startLine), (u32)(startCol), VexStr_fromParts(start, (bytes)((i32) len)));
-                ok = false;
-            }
             VexTokenKind kind = VexLex_classifyIdent(start, len);
             if (!VexLex_push(arena, out, VexLex_makeToken(kind, start, len, startLine, startCol))) {
                 return false;
@@ -575,110 +530,26 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
             continue;
         }
 
-        if (c == '.' && p[1] == '.' && p[2] == '.') {
-            p = p + 3;
-            col = col + 3u;
-            if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_ELLIPSIS, start, 3u, startLine, startCol))) {
+        readonly OperatorRule *opRule = Operator_matchLongest(p, (bytes) (end - p));
+        if (opRule) {
+            bytes opLen = (bytes) (*opRule).len;
+            p = p + opLen;
+            col = col + (u32) opLen;
+            if (!VexLex_push(arena, out, VexLex_makeToken((*opRule).token, start, opLen, startLine, startCol))) {
                 return false;
             }
             continue;
         }
 
-        if (c == '.' && p[1] == '.') {
-            p = p + 2;
-            col = col + 2u;
-            if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_DOT_DOT, start, 2u, startLine, startCol))) {
-                return false;
-            }
-            continue;
+        if ((unsigned char) c >= 128u) {
+            vex_err_lex_016_non_ascii_byte_0x_outside(filename, (u32)(startLine), (u32)(startCol), (u32)((unsigned int) (unsigned char) c));
+        } else {
+            vex_err_lex_012_unexpected_character_identifiers_may_only(filename, (u32)(startLine), (u32)(startCol), (char)(c));
         }
-
-        if (c == '*' && p[1] == '*') {
-            p = p + 2;
-            col = col + 2u;
-            if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_STAR_STAR, start, 2u, startLine, startCol))) {
-                return false;
-            }
-            continue;
-        }
-
-        if (c == '<' && p[1] == '<' && p[2] == '=') {
-            p = p + 3;
-            col = col + 3u;
-            if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_SHL_ASSIGN, start, 3u, startLine, startCol))) {
-                return false;
-            }
-            continue;
-        }
-
-        if (c == '>' && p[1] == '>' && p[2] == '=') {
-            p = p + 3;
-            col = col + 3u;
-            if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_SHR_ASSIGN, start, 3u, startLine, startCol))) {
-                return false;
-            }
-            continue;
-        }
-
-        if (c == ':' && p[1] == ':') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_COLON_COLON, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '+' && p[1] == '+') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_PLUS_PLUS, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '-' && p[1] == '-') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_MINUS_MINUS, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '=' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_EQ, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '!' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_NEQ, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '<' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_LTE, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '>' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_GTE, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '<' && p[1] == '<') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_SHL, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '>' && p[1] == '>') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_SHR, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '&' && p[1] == '&') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_AND, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '|' && p[1] == '|') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_OR, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '+' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_PLUS_ASSIGN, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '-' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_MINUS_ASSIGN, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '*' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_STAR_ASSIGN, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '/' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_SLASH_ASSIGN, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '%' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_PERCENT_ASSIGN, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '&' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_AMP_ASSIGN, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '|' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_PIPE_ASSIGN, start, 2u, startLine, startCol))) { return false; } continue; }
-        if (c == '^' && p[1] == '=') { p = p + 2; col = col + 2u; if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_CARET_ASSIGN, start, 2u, startLine, startCol))) { return false; } continue; }
-
-        VexTokenKind single = VEX_TOK_ERROR;
-        switch (c) {
-            case '{': single = VEX_TOK_LBRACE; break;
-            case '}': single = VEX_TOK_RBRACE; break;
-            case '(': single = VEX_TOK_LPAREN; break;
-            case ')': single = VEX_TOK_RPAREN; break;
-            case '[': single = VEX_TOK_LBRACKET; break;
-            case ']': single = VEX_TOK_RBRACKET; break;
-            case ';': single = VEX_TOK_SEMI; break;
-            case ',': single = VEX_TOK_COMMA; break;
-            case ':': single = VEX_TOK_COLON; break;
-            case '.': single = VEX_TOK_DOT; break;
-            case '?': single = VEX_TOK_QUESTION; break;
-            case '=': single = VEX_TOK_ASSIGN; break;
-            case '+': single = VEX_TOK_PLUS; break;
-            case '-': single = VEX_TOK_MINUS; break;
-            case '*': single = VEX_TOK_STAR; break;
-            case '/': single = VEX_TOK_SLASH; break;
-            case '%': single = VEX_TOK_PERCENT; break;
-            case '^': single = VEX_TOK_CARET; break;
-            case '~': single = VEX_TOK_TILDE; break;
-            case '!': single = VEX_TOK_BANG; break;
-            case '&': single = VEX_TOK_AMP; break;
-            case '|': single = VEX_TOK_PIPE; break;
-            case '<': single = VEX_TOK_LT; break;
-            case '>': single = VEX_TOK_GT; break;
-            default:
-                if ((unsigned char) c >= 128u) {
-                    vex_err_lex_016_non_ascii_byte_0x_outside(filename, (u32)(startLine), (u32)(startCol), (u32)((unsigned int) (unsigned char) c));
-                } else {
-                    vex_err_lex_012_unexpected_character_identifiers_may_only(filename, (u32)(startLine), (u32)(startCol), (char)(c));
-                }
-                ok = false;
-                break;
-        }
-
+        ok = false;
         p = p + 1;
         col = col + 1u;
-        if (!VexLex_push(arena, out, VexLex_makeToken(single, start, 1u, startLine, startCol))) {
+        if (!VexLex_push(arena, out, VexLex_makeToken(VEX_TOK_ERROR, start, 1u, startLine, startCol))) {
             return false;
         }
     }
@@ -697,90 +568,20 @@ bool vex_lex_all(VexCompilerArena *arena, string src, bytes srcLen, string filen
  */
 string vex_token_kind_name(VexTokenKind kind)
 {
-    switch (kind) {
-        case VEX_TOK_EOF:            return "EOF";
-        case VEX_TOK_ERROR:          return "ERROR";
-        case VEX_TOK_DIR_PACKAGE:    return "#package";
-        case VEX_TOK_DIR_IMPORT:     return "#import";
-        case VEX_TOK_DIR_OVERRIDE:   return "#override";
-        case VEX_TOK_DIR_ANNOTATION: return "#annotation";
-        case VEX_TOK_KW_CLASS:       return "class";
-        case VEX_TOK_KW_ABSTRACT:    return "abstract";
-        case VEX_TOK_KW_STRUCT:      return "struct";
-        case VEX_TOK_KW_INTERNAL:    return "internal";
-        case VEX_TOK_KW_PRIVATE:     return "private";
-        case VEX_TOK_KW_ATOMIC:      return "atomic";
-        case VEX_TOK_KW_CONSTRUCT:   return "construct";
-        case VEX_TOK_KW_DECONSTRUCT: return "deconstruct";
-        case VEX_TOK_KW_EXTERN:      return "extern";
-        case VEX_TOK_KW_FN:          return "fn";
-        case VEX_TOK_KW_SELF:        return "self";
-        case VEX_TOK_KW_RETURN:      return "return";
-        case VEX_TOK_KW_IF:          return "if";
-        case VEX_TOK_KW_ELSE:        return "else";
-        case VEX_TOK_KW_WHILE:       return "while";
-        case VEX_TOK_KW_FOR:         return "for";
-        case VEX_TOK_KW_SWITCH:      return "switch";
-        case VEX_TOK_KW_CASE:        return "case";
-        case VEX_TOK_KW_DEFAULT:     return "default";
-        case VEX_TOK_KW_BREAK:       return "break";
-        case VEX_TOK_KW_CONTINUE:    return "continue";
-        case VEX_TOK_KW_TRUE:        return "true";
-        case VEX_TOK_KW_FALSE:       return "false";
-        case VEX_TOK_KW_NULL:        return "null";
-        case VEX_TOK_IDENT:          return "IDENT";
-        case VEX_TOK_INT:            return "INT";
-        case VEX_TOK_FLOAT:          return "FLOAT";
-        case VEX_TOK_STRING:         return "STRING";
-        case VEX_TOK_CHAR:           return "CHAR";
-        case VEX_TOK_LBRACE:         return "{";
-        case VEX_TOK_RBRACE:         return "}";
-        case VEX_TOK_LPAREN:         return "(";
-        case VEX_TOK_RPAREN:         return ")";
-        case VEX_TOK_LBRACKET:       return "[";
-        case VEX_TOK_RBRACKET:       return "]";
-        case VEX_TOK_SEMI:           return ";";
-        case VEX_TOK_COMMA:          return ",";
-        case VEX_TOK_COLON:          return ":";
-        case VEX_TOK_COLON_COLON:    return "::";
-        case VEX_TOK_DOT:            return ".";
-        case VEX_TOK_DOT_DOT:        return "..";
-        case VEX_TOK_ELLIPSIS:       return "...";
-        case VEX_TOK_QUESTION:       return "?";
-        case VEX_TOK_ASSIGN:         return "=";
-        case VEX_TOK_PLUS:           return "+";
-        case VEX_TOK_MINUS:          return "-";
-        case VEX_TOK_STAR:           return "*";
-        case VEX_TOK_STAR_STAR:      return "**";
-        case VEX_TOK_SLASH:          return "/";
-        case VEX_TOK_PERCENT:        return "%";
-        case VEX_TOK_CARET:          return "^";
-        case VEX_TOK_TILDE:          return "~";
-        case VEX_TOK_BANG:           return "!";
-        case VEX_TOK_AMP:            return "&";
-        case VEX_TOK_PIPE:           return "|";
-        case VEX_TOK_SHL:            return "<<";
-        case VEX_TOK_SHR:            return ">>";
-        case VEX_TOK_EQ:             return "==";
-        case VEX_TOK_NEQ:            return "!=";
-        case VEX_TOK_LT:             return "<";
-        case VEX_TOK_LTE:            return "<=";
-        case VEX_TOK_GT:             return ">";
-        case VEX_TOK_GTE:            return ">=";
-        case VEX_TOK_AND:            return "&&";
-        case VEX_TOK_OR:             return "||";
-        case VEX_TOK_PLUS_ASSIGN:    return "+=";
-        case VEX_TOK_MINUS_ASSIGN:   return "-=";
-        case VEX_TOK_STAR_ASSIGN:    return "*=";
-        case VEX_TOK_SLASH_ASSIGN:   return "/=";
-        case VEX_TOK_PERCENT_ASSIGN: return "%=";
-        case VEX_TOK_AMP_ASSIGN:     return "&=";
-        case VEX_TOK_PIPE_ASSIGN:    return "|=";
-        case VEX_TOK_CARET_ASSIGN:   return "^=";
-        case VEX_TOK_SHL_ASSIGN:     return "<<=";
-        case VEX_TOK_SHR_ASSIGN:     return ">>=";
-        case VEX_TOK_PLUS_PLUS:      return "++";
-        case VEX_TOK_MINUS_MINUS:    return "--";
-    }
-    return "?";
+    return Operator_tokenDisplayName(kind);
+}
+
+string vex_tok_op_str(VexTokenKind op)
+{
+    return Operator_emitSpelling(op);
+}
+
+string vex_tok_compound_bin_str(VexTokenKind op)
+{
+    return Operator_compoundBaseSpelling(op);
+}
+
+bool vex_tok_is_assign(VexTokenKind op)
+{
+    return Operator_isAssign(op);
 }

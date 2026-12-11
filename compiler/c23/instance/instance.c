@@ -1,0 +1,722 @@
+#include "instance.h"
+
+readonly KeywordRule GRAMMAR_KEYWORDS[] = {
+    { "class",       TOK_KW_CLASS,       KW_FLAG_DECL     },
+    { "abstract",    TOK_KW_ABSTRACT,    KW_FLAG_MODIFIER },
+    { "struct",      TOK_KW_STRUCT,      KW_FLAG_DECL     },
+    { "internal",    TOK_KW_INTERNAL,    KW_FLAG_MODIFIER },
+    { "private",     TOK_KW_PRIVATE,     KW_FLAG_MODIFIER },
+    { "atomic",      TOK_KW_ATOMIC,      KW_FLAG_MODIFIER },
+    { "construct",   TOK_KW_CONSTRUCT,   KW_FLAG_DECL     },
+    { "deconstruct", TOK_KW_DECONSTRUCT, KW_FLAG_DECL     },
+    { "extern",      TOK_KW_EXTERN,      KW_FLAG_MODIFIER },
+    { "fn",          TOK_KW_FN,          KW_FLAG_DECL     },
+    { "self",        TOK_KW_SELF,        KW_FLAG_LITERAL  },
+    { "return",      TOK_KW_RETURN,      KW_FLAG_STMT     },
+    { "if",          TOK_KW_IF,          KW_FLAG_STMT     },
+    { "else",        TOK_KW_ELSE,        KW_FLAG_STMT     },
+    { "while",       TOK_KW_WHILE,       KW_FLAG_STMT     },
+    { "for",         TOK_KW_FOR,         KW_FLAG_STMT     },
+    { "switch",      TOK_KW_SWITCH,      KW_FLAG_STMT     },
+    { "case",        TOK_KW_CASE,        KW_FLAG_STMT     },
+    { "default",     TOK_KW_DEFAULT,     KW_FLAG_STMT     },
+    { "break",       TOK_KW_BREAK,       KW_FLAG_STMT     },
+    { "continue",    TOK_KW_CONTINUE,    KW_FLAG_STMT     },
+    { "true",        TOK_KW_TRUE,        KW_FLAG_LITERAL  },
+    { "false",       TOK_KW_FALSE,       KW_FLAG_LITERAL  },
+    { "null",        TOK_KW_NULL,        KW_FLAG_LITERAL  }
+};
+
+readonly bytes GRAMMAR_KEYWORD_COUNT = sizeof(GRAMMAR_KEYWORDS) / sizeof(GRAMMAR_KEYWORDS[0]);
+
+readonly KeywordRule GRAMMAR_DIRECTIVES[] = {
+    { "package",  TOK_DIR_PACKAGE,  KW_FLAG_DIRECTIVE },
+    { "import",   TOK_DIR_IMPORT,   KW_FLAG_DIRECTIVE },
+    { "override", TOK_DIR_OVERRIDE, KW_FLAG_DIRECTIVE }
+};
+
+readonly bytes GRAMMAR_DIRECTIVE_COUNT = sizeof(GRAMMAR_DIRECTIVES) / sizeof(GRAMMAR_DIRECTIVES[0]);
+
+readonly TokenLabelRule GRAMMAR_TOKEN_LABELS[] = {
+    { TOK_EOF,            "EOF"         },
+    { TOK_ERROR,          "ERROR"       },
+    { TOK_DIR_PACKAGE,    "#package"    },
+    { TOK_DIR_IMPORT,     "#import"     },
+    { TOK_DIR_OVERRIDE,   "#override"   },
+    { TOK_DIR_ANNOTATION, "#annotation" },
+    { TOK_IDENT,          "IDENT"       },
+    { TOK_INT,            "INT"         },
+    { TOK_FLOAT,          "FLOAT"       },
+    { TOK_STRING,         "STRING"      },
+    { TOK_CHAR,           "CHAR"        }
+};
+
+readonly bytes GRAMMAR_TOKEN_LABEL_COUNT = sizeof(GRAMMAR_TOKEN_LABELS) / sizeof(GRAMMAR_TOKEN_LABELS[0]);
+
+readonly AnnotationRule ANNOTATION_TABLE[] = {
+    {
+        "assert",
+        "#assert",
+        ANNOT_ASSERT,
+        ANNOT_TARGET_CLASS | ANNOT_TARGET_METHOD | ANNOT_TARGET_CTOR,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_DOCTOR | ANNOT_ROLE_EMIT
+    },
+    {
+        "closeable",
+        "#closeable",
+        ANNOT_CLOSEABLE,
+        ANNOT_TARGET_CLASS,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_DOCTOR
+    },
+    {
+        "discrete",
+        "#discrete",
+        ANNOT_DISCRETE,
+        ANNOT_TARGET_CLASS | ANNOT_TARGET_METHOD | ANNOT_TARGET_CTOR | ANNOT_TARGET_FN_FIELD,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_EMIT | ANNOT_ROLE_GPU
+    },
+    {
+        "final",
+        "#final",
+        ANNOT_FINAL,
+        ANNOT_TARGET_CLASS | ANNOT_TARGET_FIELD | ANNOT_TARGET_FN_FIELD | ANNOT_TARGET_METHOD | ANNOT_TARGET_PARAM | ANNOT_TARGET_VAR,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_DOCTOR | ANNOT_ROLE_EMIT
+    },
+    {
+        "getter",
+        "#getter",
+        ANNOT_GETTER,
+        ANNOT_TARGET_METHOD,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK
+    },
+    {
+        "handle",
+        "#handle",
+        ANNOT_HANDLE,
+        ANNOT_TARGET_TYPE | ANNOT_TARGET_PARAM | ANNOT_TARGET_VAR,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_DOCTOR | ANNOT_ROLE_EMIT
+    },
+    {
+        "hotcode",
+        "#hotcode",
+        ANNOT_HOTCODE,
+        ANNOT_TARGET_CLASS | ANNOT_TARGET_METHOD | ANNOT_TARGET_CTOR,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_DOCTOR | ANNOT_ROLE_EMIT
+    },
+    {
+        "intention",
+        "#intention",
+        ANNOT_INTENTION,
+        ANNOT_TARGET_ANY,
+        0u,
+        1u,
+        ANNOT_ROLE_META | ANNOT_ROLE_PARSE
+    },
+    {
+        "intrinsic",
+        "#intrinsic",
+        ANNOT_INTRINSIC,
+        ANNOT_TARGET_METHOD | ANNOT_TARGET_CTOR,
+        0u,
+        1u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_EMIT
+    },
+    {
+        "notnull",
+        "#notnull",
+        ANNOT_NOTNULL,
+        ANNOT_TARGET_FIELD | ANNOT_TARGET_FN_FIELD | ANNOT_TARGET_PARAM | ANNOT_TARGET_VAR | ANNOT_TARGET_TYPE | ANNOT_TARGET_METHOD,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_DOCTOR | ANNOT_ROLE_EMIT
+    },
+    {
+        "override",
+        "#override",
+        ANNOT_OVERRIDE,
+        ANNOT_TARGET_METHOD,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK
+    },
+    {
+        "primitive",
+        "#primitive",
+        ANNOT_PRIMITIVE,
+        ANNOT_TARGET_CLASS | ANNOT_TARGET_METHOD | ANNOT_TARGET_TYPE,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK
+    },
+    {
+        "scalar",
+        "#scalar",
+        ANNOT_SCALAR,
+        ANNOT_TARGET_CLASS | ANNOT_TARGET_TYPE,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_EMIT | ANNOT_ROLE_GPU
+    },
+    {
+        "sealed",
+        "#sealed",
+        ANNOT_SEALED,
+        ANNOT_TARGET_CLASS,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK
+    },
+    {
+        "setter",
+        "#setter",
+        ANNOT_SETTER,
+        ANNOT_TARGET_METHOD,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK
+    }
+};
+
+readonly bytes ANNOTATION_TABLE_COUNT = sizeof(ANNOTATION_TABLE) / sizeof(ANNOTATION_TABLE[0]);
+
+readonly OperatorRule OPERATOR_TABLE[] = {
+    { "...", TOK_ELLIPSIS,       TOK_EOF,     3u, 0u,  OP_FLAG_PUNCT },
+    { "<<=", TOK_SHL_ASSIGN,     TOK_SHL,     3u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_COMPOUND | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+    { ">>=", TOK_SHR_ASSIGN,     TOK_SHR,     3u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_COMPOUND | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+
+    { "..",  TOK_DOT_DOT,        TOK_EOF,     2u, 0u,  OP_FLAG_PUNCT },
+    { "**",  TOK_STAR_STAR,      TOK_EOF,     2u, 13u, OP_FLAG_BINARY | OP_FLAG_ARITH },
+    { "::",  TOK_COLON_COLON,    TOK_EOF,     2u, 0u,  OP_FLAG_PUNCT },
+    { "++",  TOK_PLUS_PLUS,      TOK_EOF,     2u, 0u,  OP_FLAG_UNARY | OP_FLAG_EMIT_C },
+    { "--",  TOK_MINUS_MINUS,    TOK_EOF,     2u, 0u,  OP_FLAG_UNARY | OP_FLAG_EMIT_C },
+    { "==",  TOK_EQ,             TOK_EOF,     2u, 8u,  OP_FLAG_BINARY | OP_FLAG_COMPARE | OP_FLAG_EMIT_C },
+    { "!=",  TOK_NEQ,            TOK_EOF,     2u, 8u,  OP_FLAG_BINARY | OP_FLAG_COMPARE | OP_FLAG_EMIT_C },
+    { "<=",  TOK_LTE,            TOK_EOF,     2u, 9u,  OP_FLAG_BINARY | OP_FLAG_COMPARE | OP_FLAG_EMIT_C },
+    { ">=",  TOK_GTE,            TOK_EOF,     2u, 9u,  OP_FLAG_BINARY | OP_FLAG_COMPARE | OP_FLAG_EMIT_C },
+    { "<<",  TOK_SHL,            TOK_EOF,     2u, 10u, OP_FLAG_BINARY | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+    { ">>",  TOK_SHR,            TOK_EOF,     2u, 10u, OP_FLAG_BINARY | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+    { "&&",  TOK_AND,            TOK_EOF,     2u, 4u,  OP_FLAG_BINARY | OP_FLAG_LOGICAL | OP_FLAG_EMIT_C },
+    { "||",  TOK_OR,             TOK_EOF,     2u, 3u,  OP_FLAG_BINARY | OP_FLAG_LOGICAL | OP_FLAG_EMIT_C },
+    { "+=",  TOK_PLUS_ASSIGN,    TOK_PLUS,    2u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_COMPOUND | OP_FLAG_ARITH | OP_FLAG_EMIT_C },
+    { "-=",  TOK_MINUS_ASSIGN,   TOK_MINUS,   2u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_COMPOUND | OP_FLAG_ARITH | OP_FLAG_EMIT_C },
+    { "*=",  TOK_STAR_ASSIGN,    TOK_STAR,    2u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_COMPOUND | OP_FLAG_ARITH | OP_FLAG_EMIT_C },
+    { "/=",  TOK_SLASH_ASSIGN,   TOK_SLASH,   2u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_COMPOUND | OP_FLAG_ARITH | OP_FLAG_EMIT_C },
+    { "%=",  TOK_PERCENT_ASSIGN, TOK_PERCENT, 2u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_COMPOUND | OP_FLAG_ARITH | OP_FLAG_EMIT_C },
+    { "&=",  TOK_AMP_ASSIGN,     TOK_AMP,     2u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_COMPOUND | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+    { "|=",  TOK_PIPE_ASSIGN,    TOK_PIPE,    2u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_COMPOUND | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+    { "^=",  TOK_CARET_ASSIGN,   TOK_CARET,   2u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_COMPOUND | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+
+    { "{",   TOK_LBRACE,         TOK_EOF,     1u, 0u,  OP_FLAG_PUNCT },
+    { "}",   TOK_RBRACE,         TOK_EOF,     1u, 0u,  OP_FLAG_PUNCT },
+    { "(",   TOK_LPAREN,         TOK_EOF,     1u, 0u,  OP_FLAG_PUNCT },
+    { ")",   TOK_RPAREN,         TOK_EOF,     1u, 0u,  OP_FLAG_PUNCT },
+    { "[",   TOK_LBRACKET,       TOK_EOF,     1u, 0u,  OP_FLAG_PUNCT },
+    { "]",   TOK_RBRACKET,       TOK_EOF,     1u, 0u,  OP_FLAG_PUNCT },
+    { ";",   TOK_SEMI,           TOK_EOF,     1u, 0u,  OP_FLAG_PUNCT },
+    { ",",   TOK_COMMA,          TOK_EOF,     1u, 0u,  OP_FLAG_PUNCT },
+    { ":",   TOK_COLON,          TOK_EOF,     1u, 0u,  OP_FLAG_PUNCT },
+    { ".",   TOK_DOT,            TOK_EOF,     1u, 0u,  OP_FLAG_PUNCT },
+    { "?",   TOK_QUESTION,       TOK_EOF,     1u, 2u,  OP_FLAG_PUNCT },
+    { "=",   TOK_ASSIGN,         TOK_EOF,     1u, 1u,  OP_FLAG_ASSIGN | OP_FLAG_EMIT_C },
+    { "+",   TOK_PLUS,           TOK_EOF,     1u, 11u, OP_FLAG_UNARY | OP_FLAG_BINARY | OP_FLAG_ARITH | OP_FLAG_EMIT_C },
+    { "-",   TOK_MINUS,          TOK_EOF,     1u, 11u, OP_FLAG_UNARY | OP_FLAG_BINARY | OP_FLAG_ARITH | OP_FLAG_EMIT_C },
+    { "*",   TOK_STAR,           TOK_EOF,     1u, 12u, OP_FLAG_BINARY | OP_FLAG_ARITH | OP_FLAG_EMIT_C },
+    { "/",   TOK_SLASH,          TOK_EOF,     1u, 12u, OP_FLAG_BINARY | OP_FLAG_ARITH | OP_FLAG_EMIT_C },
+    { "%",   TOK_PERCENT,        TOK_EOF,     1u, 12u, OP_FLAG_BINARY | OP_FLAG_ARITH | OP_FLAG_EMIT_C },
+    { "^",   TOK_CARET,          TOK_EOF,     1u, 6u,  OP_FLAG_BINARY | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+    { "~",   TOK_TILDE,          TOK_EOF,     1u, 0u,  OP_FLAG_UNARY | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+    { "!",   TOK_BANG,           TOK_EOF,     1u, 0u,  OP_FLAG_UNARY | OP_FLAG_LOGICAL | OP_FLAG_EMIT_C },
+    { "&",   TOK_AMP,            TOK_EOF,     1u, 7u,  OP_FLAG_BINARY | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+    { "|",   TOK_PIPE,           TOK_EOF,     1u, 5u,  OP_FLAG_BINARY | OP_FLAG_BITWISE | OP_FLAG_EMIT_C },
+    { "<",   TOK_LT,             TOK_EOF,     1u, 9u,  OP_FLAG_BINARY | OP_FLAG_COMPARE | OP_FLAG_EMIT_C },
+    { ">",   TOK_GT,             TOK_EOF,     1u, 9u,  OP_FLAG_BINARY | OP_FLAG_COMPARE | OP_FLAG_EMIT_C }
+};
+
+readonly bytes OPERATOR_TABLE_COUNT = sizeof(OPERATOR_TABLE) / sizeof(OPERATOR_TABLE[0]);
+
+readonly PrimitiveRule PRIMITIVE_TABLE[] = {
+    { "i8",     "i8",     "i8",          "char",               "int",    VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_NON_NULLABLE,                       8u,   1u,  1u,  -128LL,                 127LL },
+    { "i16",    "i16",    "i16",         "short",              "int",    VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_NON_NULLABLE,                       16u,  2u,  2u,  -32768LL,               32767LL },
+    { "i32",    "i32",    "i32",         "int",                "int",    VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_NON_NULLABLE,                       32u,  4u,  4u,  -2147483648LL,          2147483647LL },
+    { "i64",    "i64",    "i64",         "long",               "int",    VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_NON_NULLABLE,                       64u,  8u,  8u,  INT64_MIN,              INT64_MAX },
+    { "i128",   "i128",   "i128",        "long",               "int",    VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_NON_NULLABLE,                       128u, 16u, 16u, INT64_MIN,              INT64_MAX },
+    { "u8",     "u8",     "u8",          "uchar",              "uint",   VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_UNSIGNED | VEX_PRIM_NON_NULLABLE,   8u,   1u,  1u,  0LL,                    255LL },
+    { "u16",    "u16",    "u16",         "ushort",             "uint",   VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_UNSIGNED | VEX_PRIM_NON_NULLABLE,   16u,  2u,  2u,  0LL,                    65535LL },
+    { "u32",    "u32",    "u32",         "uint",               "uint",   VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_UNSIGNED | VEX_PRIM_NON_NULLABLE,   32u,  4u,  4u,  0LL,                    4294967295LL },
+    { "u64",    "u64",    "u64",         "ulong",              "uint",   VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_UNSIGNED | VEX_PRIM_NON_NULLABLE,   64u,  8u,  8u,  0LL,                    INT64_MAX },
+    { "u128",   "u128",   "u128",        "ulong",              "uint",   VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_UNSIGNED | VEX_PRIM_NON_NULLABLE,   128u, 16u, 16u, 0LL,                    INT64_MAX },
+    { "bytes",  "u64",    "bytes",       "ulong",              "uint",   VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_UNSIGNED | VEX_PRIM_NON_NULLABLE,   64u,  8u,  8u,  0LL,                    INT64_MAX },
+    { "rgba8",  "rgba8",  "u32",         "uint",               "uint",   VEX_PRIM_RESERVED | VEX_PRIM_COLOR | VEX_PRIM_NON_NULLABLE,                     32u,  4u,  4u,  0LL,                    4294967295LL },
+    { "color",  "color",  "VexColor",    "float4",             "vec4",   VEX_PRIM_RESERVED | VEX_PRIM_COLOR | VEX_PRIM_NON_NULLABLE,                     0u,   16u, 16u, 0LL,                    0LL },
+    { "b16",    "b16",    "b16",         "bfloat",             "float",  VEX_PRIM_RESERVED | VEX_PRIM_FLOAT | VEX_PRIM_NON_NULLABLE,                     0u,   2u,  2u,  0LL,                    0LL },
+    { "f16",    "f16",    "f16",         "half",               "float",  VEX_PRIM_RESERVED | VEX_PRIM_FLOAT | VEX_PRIM_NON_NULLABLE,                     0u,   2u,  2u,  0LL,                    0LL },
+    { "f32",    "f32",    "f32",         "float",              "float",  VEX_PRIM_RESERVED | VEX_PRIM_FLOAT | VEX_PRIM_NON_NULLABLE,                     0u,   4u,  4u,  0LL,                    0LL },
+    { "f64",    "f64",    "f64",         "float",              "double", VEX_PRIM_RESERVED | VEX_PRIM_FLOAT | VEX_PRIM_NON_NULLABLE,                     0u,   8u,  8u,  0LL,                    0LL },
+    { "bool",   "bool",   "bool",        "bool",               "bool",   VEX_PRIM_RESERVED | VEX_PRIM_NON_NULLABLE,                                      0u,   1u,  1u,  0LL,                    1LL },
+    { "utf8",   "utf8",   "utf8",        "uchar",              "uint",   VEX_PRIM_RESERVED | VEX_PRIM_NON_NULLABLE,                                      8u,   1u,  1u,  0LL,                    255LL },
+    { "string", "string", "VexString",   "device const char*", "uint",   VEX_PRIM_RESERVED,                                                              0u,   16u, 8u,  0LL,                    0LL },
+    { "any",    "any",    "any",         "device void*",       "uint",   VEX_PRIM_RESERVED,                                                              0u,   8u,  8u,  0LL,                    0LL },
+    { "void",   "void",   "void",        "void",               "void",   VEX_PRIM_RESERVED,                                                              0u,   0u,  1u,  0LL,                    0LL },
+    { "fn",     "fn",     "fn",          "void",               "void",   VEX_PRIM_RESERVED,                                                              0u,   8u,  8u,  0LL,                    0LL },
+    { "vec2f",  "vec2f",  "VexVec2f",    "float2",             "vec2",   VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   8u,  8u,  0LL,                    0LL },
+    { "vec3f",  "vec3f",  "VexVec3f",    "float3",             "vec3",   VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   12u, 4u,  0LL,                    0LL },
+    { "vec4f",  "vec4f",  "VexVec4f",    "float4",             "vec4",   VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   16u, 16u, 0LL,                    0LL },
+    { "vec2d",  "vec2d",  "VexVec2d",    "float2",             "dvec2",  VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   16u, 8u,  0LL,                    0LL },
+    { "vec3d",  "vec3d",  "VexVec3d",    "float3",             "dvec3",  VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   24u, 8u,  0LL,                    0LL },
+    { "vec4d",  "vec4d",  "VexVec4d",    "float4",             "dvec4",  VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   32u, 16u, 0LL,                    0LL },
+    { "vec2i",  "vec2i",  "VexVec2i",    "int2",               "ivec2",  VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   8u,  8u,  0LL,                    0LL },
+    { "vec3i",  "vec3i",  "VexVec3i",    "int3",               "ivec3",  VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   12u, 4u,  0LL,                    0LL },
+    { "vec4i",  "vec4i",  "VexVec4i",    "int4",               "ivec4",  VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   16u, 16u, 0LL,                    0LL },
+    { "vec2u",  "vec2u",  "VexVec2u",    "uint2",              "uvec2",  VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   8u,  8u,  0LL,                    0LL },
+    { "vec3u",  "vec3u",  "VexVec3u",    "uint3",              "uvec3",  VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   12u, 4u,  0LL,                    0LL },
+    { "vec4u",  "vec4u",  "VexVec4u",    "uint4",              "uvec4",  VEX_PRIM_VEC | VEX_PRIM_NON_NULLABLE,                                           0u,   16u, 16u, 0LL,                    0LL },
+    { "mat2f",  "mat2f",  "VexMat2f",    "float2x2",           "mat2",   VEX_PRIM_MAT | VEX_PRIM_NON_NULLABLE,                                           0u,   16u, 8u,  0LL,                    0LL },
+    { "mat3f",  "mat3f",  "VexMat3f",    "float3x3",           "mat3",   VEX_PRIM_MAT | VEX_PRIM_NON_NULLABLE,                                           0u,   36u, 4u,  0LL,                    0LL },
+    { "mat4f",  "mat4f",  "VexMat4f",    "float4x4",           "mat4",   VEX_PRIM_MAT | VEX_PRIM_NON_NULLABLE,                                           0u,   64u, 16u, 0LL,                    0LL },
+    { "mat2d",  "mat2d",  "VexMat2d",    "float2x2",           "dmat2",  VEX_PRIM_MAT | VEX_PRIM_NON_NULLABLE,                                           0u,   32u, 8u,  0LL,                    0LL },
+    { "mat3d",  "mat3d",  "VexMat3d",    "float3x3",           "dmat3",  VEX_PRIM_MAT | VEX_PRIM_NON_NULLABLE,                                           0u,   72u, 8u,  0LL,                    0LL },
+    { "mat4d",  "mat4d",  "VexMat4d",    "float4x4",           "dmat4",  VEX_PRIM_MAT | VEX_PRIM_NON_NULLABLE,                                           0u,   128u, 16u, 0LL,                   0LL }
+};
+
+readonly bytes PRIMITIVE_TABLE_COUNT = sizeof(PRIMITIVE_TABLE) / sizeof(PRIMITIVE_TABLE[0]);
+
+readonly BuiltinClassRule BUILTIN_CLASS_TABLE[] = {
+    { BUILTIN_CLASS_CONSOLE,    "Console",    true  },
+    { BUILTIN_CLASS_OBJECT,     "Object",     true  },
+    { BUILTIN_CLASS_FUNCTION,   "Function",   true  },
+    { BUILTIN_CLASS_SYSTEM,     "System",     true  },
+    { BUILTIN_CLASS_CLASS,      "Class",      true  },
+    { BUILTIN_CLASS_ARRAY,      "Array",      true  },
+    { BUILTIN_CLASS_STRING,     "String",     false },
+    { BUILTIN_CLASS_UTF8,       "UTF8",       true  },
+    { BUILTIN_CLASS_RANGE,      "Range",      false },
+    { BUILTIN_CLASS_ENUM,       "Enum",       true  },
+    { BUILTIN_CLASS_ANNOTATION, "Annotation", true  },
+    { BUILTIN_CLASS_MATH,       "Math",       true  },
+    { BUILTIN_CLASS_MEMORY,     "Memory",     true  },
+    { BUILTIN_CLASS_F16,        "F16",        true  },
+    { BUILTIN_CLASS_F32,        "F32",        true  },
+    { BUILTIN_CLASS_F64,        "F64",        true  },
+    { BUILTIN_CLASS_OBJC,       "ObjC",       true  }
+};
+
+readonly bytes BUILTIN_CLASS_TABLE_COUNT = sizeof(BUILTIN_CLASS_TABLE) / sizeof(BUILTIN_CLASS_TABLE[0]);
+
+readonly BuiltinMethodRule BUILTIN_METHOD_TABLE[] = {
+    { BUILTIN_CLASS_CONSOLE,  "print",         "fn",     false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_CONSOLE,  "printf",        "fn",     false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_CONSOLE,  "write",         "fn",     false, METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_CONSOLE,  "error",         "fn",     false, METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_CONSOLE,  "warn",          "fn",     false, METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_CONSOLE,  "throw",         "fn",     false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE | METH_FLAG_TERMINATES },
+    { BUILTIN_CLASS_CONSOLE,  "flush",         "fn",     false, METH_FLAG_NONE },
+    { BUILTIN_CLASS_CONSOLE,  "readLine",      "string", false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+
+    { BUILTIN_CLASS_OBJECT,   "size",          "bytes",  false, METH_FLAG_PURE | METH_FLAG_NON_NEG },
+    { BUILTIN_CLASS_OBJECT,   "align",         "bytes",  false, METH_FLAG_PURE | METH_FLAG_NON_NEG },
+    { BUILTIN_CLASS_OBJECT,   "typeName",      "string", false, METH_FLAG_PURE | METH_FLAG_NEVER_NULL },
+    { BUILTIN_CLASS_OBJECT,   "address",       "u64",    false, METH_FLAG_PURE },
+
+    { BUILTIN_CLASS_FUNCTION, "getName",       "string", false, METH_FLAG_PURE | METH_FLAG_NEVER_NULL },
+    { BUILTIN_CLASS_FUNCTION, "getFullName",   "string", false, METH_FLAG_PURE | METH_FLAG_NEVER_NULL },
+    { BUILTIN_CLASS_FUNCTION, "isDiscrete",    "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_FUNCTION, "isHotcode",     "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_FUNCTION, "isIntrinsic",   "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_FUNCTION, "address",       "u64",    false, METH_FLAG_PURE },
+
+    { BUILTIN_CLASS_SYSTEM,   "exit",          "fn",     false, METH_FLAG_TERMINATES },
+    { BUILTIN_CLASS_SYSTEM,   "crash",         "fn",     false, METH_FLAG_TERMINATES },
+    { BUILTIN_CLASS_SYSTEM,   "args",          "string", true,  METH_FLAG_NONE },
+    { BUILTIN_CLASS_SYSTEM,   "env",           "string", false, METH_FLAG_NONE },
+    { BUILTIN_CLASS_SYSTEM,   "osName",        "string", false, METH_FLAG_PURE | METH_FLAG_NEVER_NULL },
+    { BUILTIN_CLASS_SYSTEM,   "arch",          "string", false, METH_FLAG_PURE | METH_FLAG_NEVER_NULL },
+    { BUILTIN_CLASS_SYSTEM,   "timeMillis",    "u64",    false, METH_FLAG_NON_NEG },
+    { BUILTIN_CLASS_SYSTEM,   "timeNanos",     "u64",    false, METH_FLAG_NON_NEG },
+    { BUILTIN_CLASS_SYSTEM,   "sleepMillis",   "fn",     false, METH_FLAG_NONE },
+    { BUILTIN_CLASS_SYSTEM,   "lineSeparator", "string", false, METH_FLAG_PURE | METH_FLAG_NEVER_NULL },
+
+    { BUILTIN_CLASS_CLASS,    "of",            "Class",  false, METH_FLAG_PURE | METH_FLAG_NEVER_NULL },
+    { BUILTIN_CLASS_CLASS,    "equals",        "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_CLASS,    "name",          "string", false, METH_FLAG_PURE | METH_FLAG_NEVER_NULL },
+    { BUILTIN_CLASS_CLASS,    "fullName",      "string", false, METH_FLAG_PURE | METH_FLAG_NEVER_NULL },
+
+    { BUILTIN_CLASS_ARRAY,    "length",        "bytes",  false, METH_FLAG_PURE | METH_FLAG_NON_NEG },
+    { BUILTIN_CLASS_ARRAY,    "copy",          "",       true,  METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_ARRAY,    "filter",        "",       true,  METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_ARRAY,    "forEach",       "fn",     false, METH_FLAG_NONE },
+    { BUILTIN_CLASS_ARRAY,    "any",           "bool",   false, METH_FLAG_NONE },
+    { BUILTIN_CLASS_ARRAY,    "all",           "bool",   false, METH_FLAG_NONE },
+    { BUILTIN_CLASS_ARRAY,    "count",         "bytes",  false, METH_FLAG_NON_NEG },
+    { BUILTIN_CLASS_ARRAY,    "get",           "",       false, METH_FLAG_NONE },
+    { BUILTIN_CLASS_ARRAY,    "set",           "fn",     false, METH_FLAG_NONE },
+
+    { BUILTIN_CLASS_STRING,   "length",        "bytes",  false, METH_FLAG_PURE | METH_FLAG_NON_NEG },
+    { BUILTIN_CLASS_STRING,   "parse",         "string", false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_STRING,   "equals",        "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_STRING,   "concat",        "string", false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_STRING,   "contains",      "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_STRING,   "startsWith",    "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_STRING,   "endsWith",      "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_STRING,   "slice",         "string", false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+
+    { BUILTIN_CLASS_UTF8,     "fromString",    "utf8",   true,  METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_UTF8,     "toString",      "string", false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+    { BUILTIN_CLASS_UTF8,     "length",        "bytes",  false, METH_FLAG_PURE | METH_FLAG_NON_NEG },
+
+    { BUILTIN_CLASS_RANGE,    "of",            "Range",  false, METH_FLAG_PURE },
+
+    { BUILTIN_CLASS_F16,      "toBits",        "u16",    false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_F16,      "fromBits",      "f16",    false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_F32,      "toBits",        "u32",    false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_F32,      "fromBits",      "f32",    false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_F64,      "toBits",        "u64",    false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_F64,      "fromBits",      "f64",    false, METH_FLAG_PURE }
+};
+
+readonly bytes BUILTIN_METHOD_TABLE_COUNT = sizeof(BUILTIN_METHOD_TABLE) / sizeof(BUILTIN_METHOD_TABLE[0]);
+
+static bool grammar_sliceEquals(string s, bytes len, string word)
+{
+    if (!s || !word) {
+        return false;
+    }
+
+    if (strlen(word) != len) {
+        return false;
+    }
+
+    if (len == 0u) {
+        return true;
+    }
+
+    return memcmp(s, word, len) == 0;
+}
+
+readonly KeywordRule *Grammar_findKeyword(string s, bytes len)
+{
+    for (bytes i = 0u; i < GRAMMAR_KEYWORD_COUNT; i++) {
+        if (grammar_sliceEquals(s, len, GRAMMAR_KEYWORDS[i].word)) {
+            return &GRAMMAR_KEYWORDS[i];
+        }
+    }
+
+    return nullptr;
+}
+
+readonly KeywordRule *Grammar_findDirective(string s, bytes len)
+{
+    for (bytes i = 0u; i < GRAMMAR_DIRECTIVE_COUNT; i++) {
+        if (grammar_sliceEquals(s, len, GRAMMAR_DIRECTIVES[i].word)) {
+            return &GRAMMAR_DIRECTIVES[i];
+        }
+    }
+
+    return nullptr;
+}
+
+TokenKind Grammar_classifyIdent(string s, bytes len)
+{
+    readonly KeywordRule *rule = Grammar_findKeyword(s, len);
+    if (rule) {
+        return (*rule).token;
+    }
+
+    return TOK_IDENT;
+}
+
+string Grammar_keywordOrLabelName(TokenKind kind)
+{
+    for (bytes i = 0u; i < GRAMMAR_KEYWORD_COUNT; i++) {
+        if (GRAMMAR_KEYWORDS[i].token == kind) {
+            return GRAMMAR_KEYWORDS[i].word;
+        }
+    }
+
+    for (bytes i = 0u; i < GRAMMAR_TOKEN_LABEL_COUNT; i++) {
+        if (GRAMMAR_TOKEN_LABELS[i].token == kind) {
+            return GRAMMAR_TOKEN_LABELS[i].label;
+        }
+    }
+
+    return nullptr;
+}
+
+static VexStr annotation_stripHash(VexStr name)
+{
+    if (name.len > 0u && name.data && name.data[0] == '#') {
+        return VexStr_fromParts(name.data + 1, name.len - 1u);
+    }
+
+    return name;
+}
+
+readonly AnnotationRule *Annotation_find(VexStr name)
+{
+    VexStr bare = annotation_stripHash(name);
+    for (bytes i = 0u; i < ANNOTATION_TABLE_COUNT; i++) {
+        if (VexStr_equalsC(bare, ANNOTATION_TABLE[i].name)) {
+            return &ANNOTATION_TABLE[i];
+        }
+    }
+
+    return nullptr;
+}
+
+AnnotationId Annotation_findId(VexStr name)
+{
+    readonly AnnotationRule *rule = Annotation_find(name);
+    if (rule) {
+        return (*rule).id;
+    }
+
+    return ANNOT_UNKNOWN;
+}
+
+readonly AnnotationRule *Annotation_byId(AnnotationId id)
+{
+    for (bytes i = 0u; i < ANNOTATION_TABLE_COUNT; i++) {
+        if (ANNOTATION_TABLE[i].id == id) {
+            return &ANNOTATION_TABLE[i];
+        }
+    }
+
+    return nullptr;
+}
+
+bool Annotation_allowsTarget(AnnotationId id, u32 target)
+{
+    readonly AnnotationRule *rule = Annotation_byId(id);
+    if (!rule) {
+        return true;
+    }
+
+    return ((*rule).allowedTargets & target) != 0u;
+}
+
+bool Annotation_is(VexStr name, AnnotationId id)
+{
+    return Annotation_findId(name) == id;
+}
+
+readonly OperatorRule *Operator_matchLongest(string p, bytes remaining)
+{
+    if (!p || remaining == 0u) {
+        return nullptr;
+    }
+
+    for (bytes i = 0u; i < OPERATOR_TABLE_COUNT; i++) {
+        u8 len = OPERATOR_TABLE[i].len;
+        if (remaining < (bytes) len) {
+            continue;
+        }
+
+        if (memcmp(p, OPERATOR_TABLE[i].spelling, (bytes) len) == 0) {
+            return &OPERATOR_TABLE[i];
+        }
+    }
+
+    return nullptr;
+}
+
+readonly OperatorRule *Operator_byToken(TokenKind tok)
+{
+    for (bytes i = 0u; i < OPERATOR_TABLE_COUNT; i++) {
+        if (OPERATOR_TABLE[i].token == tok) {
+            return &OPERATOR_TABLE[i];
+        }
+    }
+
+    return nullptr;
+}
+
+string Operator_emitSpelling(TokenKind tok)
+{
+    readonly OperatorRule *rule = Operator_byToken(tok);
+    if (!rule) {
+        return "";
+    }
+
+    if (((*rule).flags & OP_FLAG_EMIT_C) == 0u) {
+        return "";
+    }
+
+    return (*rule).spelling;
+}
+
+string Operator_compoundBaseSpelling(TokenKind tok)
+{
+    readonly OperatorRule *rule = Operator_byToken(tok);
+    if (!rule) {
+        return nullptr;
+    }
+
+    if (((*rule).flags & OP_FLAG_COMPOUND) == 0u) {
+        return nullptr;
+    }
+
+    readonly OperatorRule *base = Operator_byToken((*rule).baseBinToken);
+    if (!base) {
+        return nullptr;
+    }
+
+    return (*base).spelling;
+}
+
+bool Operator_isAssign(TokenKind tok)
+{
+    readonly OperatorRule *rule = Operator_byToken(tok);
+    if (!rule) {
+        return false;
+    }
+
+    return ((*rule).flags & OP_FLAG_ASSIGN) != 0u;
+}
+
+string Operator_tokenDisplayName(TokenKind kind)
+{
+    string kw = Grammar_keywordOrLabelName(kind);
+    if (kw) {
+        return kw;
+    }
+
+    readonly OperatorRule *op = Operator_byToken(kind);
+    if (op) {
+        return (*op).spelling;
+    }
+
+    return "?";
+}
+
+readonly PrimitiveRule *Primitive_find(VexStr name)
+{
+    if (name.len == 0u) {
+        return nullptr;
+    }
+
+    for (bytes i = 0u; i < PRIMITIVE_TABLE_COUNT; i++) {
+        if (VexStr_equalsC(name, PRIMITIVE_TABLE[i].name)) {
+            return &PRIMITIVE_TABLE[i];
+        }
+    }
+
+    return nullptr;
+}
+
+VexStr Primitive_canonicalName(VexStr name)
+{
+    readonly PrimitiveRule *rule = Primitive_find(name);
+    if (!rule) {
+        return name;
+    }
+
+    return VexStr_fromC((*rule).canonicalName);
+}
+
+bool Primitive_areEquivalent(VexStr a, VexStr b)
+{
+    if (VexStr_equals(a, b)) {
+        return true;
+    }
+
+    VexStr ca = Primitive_canonicalName(a);
+    VexStr cb = Primitive_canonicalName(b);
+    return VexStr_equals(ca, cb);
+}
+
+bytes Primitive_byteSize(VexStr name)
+{
+    readonly PrimitiveRule *rule = Primitive_find(name);
+    if (!rule) {
+        return 0u;
+    }
+
+    return (bytes) (*rule).byteSize;
+}
+
+bytes Primitive_alignBytes(VexStr name)
+{
+    readonly PrimitiveRule *rule = Primitive_find(name);
+    if (!rule) {
+        return 0u;
+    }
+
+    return (bytes) (*rule).alignBytes;
+}
+
+bool Primitive_intBounds(VexStr name, i64 *outMin, i64 *outMax)
+{
+    readonly PrimitiveRule *rule = Primitive_find(name);
+    if (!rule) {
+        return false;
+    }
+
+    if (((*rule).flags & VEX_PRIM_INT) == 0u) {
+        return false;
+    }
+
+    if (outMin) {
+        *outMin = (*rule).minVal;
+    }
+
+    if (outMax) {
+        *outMax = (*rule).maxVal;
+    }
+
+    return true;
+}
+
+readonly BuiltinClassRule *Method_findBuiltinClass(VexStr name)
+{
+    if (name.len == 0u) {
+        return nullptr;
+    }
+
+    for (bytes i = 0u; i < BUILTIN_CLASS_TABLE_COUNT; i++) {
+        if (VexStr_equalsC(name, BUILTIN_CLASS_TABLE[i].name)) {
+            return &BUILTIN_CLASS_TABLE[i];
+        }
+    }
+
+    return nullptr;
+}
+
+readonly BuiltinMethodRule *Method_find(VexStr className, VexStr methodName)
+{
+    readonly BuiltinClassRule *cls = Method_findBuiltinClass(className);
+    if (!cls) {
+        return nullptr;
+    }
+
+    for (bytes i = 0u; i < BUILTIN_METHOD_TABLE_COUNT; i++) {
+        if (BUILTIN_METHOD_TABLE[i].owner == (*cls).id &&
+            VexStr_equalsC(methodName, BUILTIN_METHOD_TABLE[i].name)) {
+            return &BUILTIN_METHOD_TABLE[i];
+        }
+    }
+
+    return nullptr;
+}
+
+bool Method_isNonNegLength(VexStr className, VexStr methodName)
+{
+    readonly BuiltinMethodRule *rule = Method_find(className, methodName);
+    if (!rule) {
+        return false;
+    }
+
+    return ((*rule).flags & METH_FLAG_NON_NEG) != 0u;
+}

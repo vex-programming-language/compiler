@@ -49,6 +49,21 @@ typedef size_t              bytes;
 typedef char                utf8;
 typedef const char         *str;
 typedef const char         *string;
+typedef u32                 rgba8;
+
+/**
+ * 16-byte linear RGBA color primitive (4 x f32 channels in [0.0, 1.0]).
+ * @field r red channel
+ * @field g green channel
+ * @field b blue channel
+ * @field a alpha channel
+ */
+typedef struct VexColor {
+    f32 r;
+    f32 g;
+    f32 b;
+    f32 a;
+} VexColor;
 
 #define fn      void
 #define final   const
@@ -159,6 +174,8 @@ VEX_SLICE_TYPEDEF(f64, VexSlice_f64);
 VEX_SLICE_TYPEDEF(bool, VexSlice_bool);
 VEX_SLICE_TYPEDEF(utf8, VexSlice_utf8);
 VEX_SLICE_TYPEDEF(string, VexSlice_string);
+VEX_SLICE_TYPEDEF(rgba8, VexSlice_rgba8);
+VEX_SLICE_TYPEDEF(VexColor, VexSlice_color);
 VEX_SLICE_TYPEDEF(VexAny, VexSlice_any);
 
 /**
@@ -482,7 +499,14 @@ VEX_SLICE_COPY_HELPER(f64, VexSlice_f64)
 VEX_SLICE_COPY_HELPER(bool, VexSlice_bool)
 VEX_SLICE_COPY_HELPER(utf8, VexSlice_utf8)
 VEX_SLICE_COPY_HELPER(string, VexSlice_string)
+VEX_SLICE_COPY_HELPER(rgba8, VexSlice_rgba8)
+VEX_SLICE_COPY_HELPER(VexColor, VexSlice_color)
 VEX_SLICE_COPY_HELPER(VexAny, VexSlice_any)
+
+VexColor vex_color_from_rgba8(u32 hex);
+u32 vex_rgba8_from_color(VexColor c);
+fn vex_print_color_stream(FILE *out, VexColor c);
+string vex_string_parse_color(VexArena *arena, VexColor c);
 
 static inline const VexClass *VexClass_of(VexAny val)
 {
@@ -642,12 +666,16 @@ static inline f32 vex_div_f32(f32 a, f32 b, string file, u32 line)
     if (b == 0.0f) {
         vex_trap_emit(VEX_TRAP_DIV_ZERO_F32_DIVISION_ZERO, file, (u32)(line), nullptr, nullptr);
     }
-#endif
     f32 out = a / b;
     if (isnan(out)) {
         vex_trap_emit(VEX_TRAP_FLOAT_NAN_FAULT_F32_DIVISION_PRODUCED_NAN, file, (u32)(line), nullptr, nullptr);
     }
     return out;
+#else
+    (void) file;
+    (void) line;
+    return a / b;
+#endif
 }
 
 static inline f64 vex_div_f64(f64 a, f64 b, string file, u32 line)
@@ -656,12 +684,16 @@ static inline f64 vex_div_f64(f64 a, f64 b, string file, u32 line)
     if (b == 0.0) {
         vex_trap_emit(VEX_TRAP_DIV_ZERO_F64_DIVISION_ZERO, file, (u32)(line), nullptr, nullptr);
     }
-#endif
     f64 out = a / b;
     if (isnan(out)) {
         vex_trap_emit(VEX_TRAP_FLOAT_NAN_FAULT_F64_DIVISION_PRODUCED_NAN, file, (u32)(line), nullptr, nullptr);
     }
     return out;
+#else
+    (void) file;
+    (void) line;
+    return a / b;
+#endif
 }
 
 static inline f64 vex_checked_div_f64(f64 a, f64 b, string file, u32 line)
@@ -947,6 +979,7 @@ static inline fn vex_print_nl(void)
     vec2f: vex_print_vec2f_stream, \
     vec3f: vex_print_vec3f_stream, \
     vec4f: vex_print_vec4f_stream, \
+    VexColor: vex_print_color_stream, \
     default: vex_print_i64_stream \
 )(out, x)
 
@@ -1310,6 +1343,7 @@ static inline string vex_string_parse_mat4d(VexArena *arena, mat4d m)
     mat2d: vex_string_parse_mat2d, \
     mat3d: vex_string_parse_mat3d, \
     mat4d: vex_string_parse_mat4d, \
+    VexColor: vex_string_parse_color, \
     default: vex_string_parse_u64 \
 )(arena, x)
 
@@ -1405,5 +1439,35 @@ static inline void vex_mail_free(u64 handle)
         free((void*)(uintptr_t) handle);
     }
 }
+
+/**
+ * Chunk callback invoked by vex_parallel_dispatch across CPU worker lanes.
+ * @param startGid inclusive starting invocation index
+ * @param endGid   exclusive ending invocation index
+ * @param ud       opaque caller-owned context pointer
+ */
+typedef void (*VexParallelChunkFn)(u32 startGid, u32 endGid, void *ud);
+
+/**
+ * Configures the CPU worker lane count for Parallel and #discrete CPU dispatch.
+ * Passing 0 restores the automatic default (min(4, host CPU cores)).
+ * @param lanes requested CPU lane count (0 = auto default 4, 1 = single-threaded, 2..64 = multi-lane)
+ */
+void vex_parallel_set_cpu_lanes(u32 lanes);
+
+/**
+ * Returns the active CPU worker lane count used by vex_parallel_dispatch.
+ * @return active CPU lane count (>= 1)
+ */
+u32 vex_parallel_cpu_lanes(void);
+
+/**
+ * Executes fnPtr over [0, total) using the persistent CPU worker pool with dynamic chunk stealing.
+ * Blocks until all participating lanes finish their chunks.
+ * @param total total invocation count
+ * @param fnPtr chunk callback
+ * @param ud    opaque user context
+ */
+void vex_parallel_dispatch(u32 total, VexParallelChunkFn fnPtr, void *ud);
 
 #endif

@@ -1,7 +1,7 @@
 #ifndef VEX_AST_H
 #define VEX_AST_H
 
-#include "vex_lex.h"
+#include "lex/lex.h"
 
 typedef struct VexExpr VexExpr;
 typedef struct VexStmt VexStmt;
@@ -277,6 +277,7 @@ struct VexStmt {
         struct {
             VexStmt **stmts;
             bytes     count;
+            bool      isFlatChain;
         } block;
     } as;
 };
@@ -416,9 +417,9 @@ typedef struct VexMethod {
     bool         isPrimitive;
     bool         isGetter;
     bool         isSetter;
-    bool         isInline;
     bool         isHotcode;
     bool         isDiscrete;
+    bool         isAssert;
     bool         isNotNull;
     bool         hasSelf;
     bool         isVariadic;
@@ -460,7 +461,10 @@ typedef struct VexFile {
     bool               isPrivate;
     bool               isHotcode;
     bool               isDiscrete;
+    bool               isAssert;
     bool               isPrimitive;
+    bool               isScalar;
+    bool               isCloseable;
     VexStr             primitiveAlias;
     VexStr            *primitiveDecls;
     bytes              primitiveDeclCount;
@@ -490,5 +494,28 @@ typedef struct VexFile {
     struct VexFile    *nestedClasses;
     bytes              nestedClassCount;
 } VexFile;
+
+/**
+ * Expression visitor callback for vex_ast_walk_expr / vex_ast_walk_stmts.
+ * Return true to continue recursing into child nodes, or false to stop early.
+ */
+typedef bool (*VexAstExprFn)(readonly VexExpr *e, any ud);
+
+/**
+ * Statement visitor callback for vex_ast_walk_expr / vex_ast_walk_stmts.
+ * Return true to continue recursing into child nodes, or false to stop early.
+ */
+typedef bool (*VexAstStmtFn)(readonly VexStmt *s, any ud);
+
+bool vex_ast_walk_stmts(VexStmt *readonly *stmts,
+                        bytes count,
+                        VexAstExprFn onExpr,
+                        VexAstStmtFn onStmt,
+                        any ud);
+
+bool vex_ast_walk_expr(readonly VexExpr *e,
+                       VexAstExprFn onExpr,
+                       VexAstStmtFn onStmt,
+                       any ud);
 
 #endif

@@ -1,0 +1,1228 @@
+#include "emit/emit_gpu.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+
+
+
+
+
+
+
+
+static void VexGpuBuf_appendN(VexGpuBuf *b, readonly char *s, bytes n)
+{
+    if (!b || !s || n == 0u) {
+        return;
+    }
+    if ((*b).len + n + 1u > (*b).cap) {
+        bytes next = (*b).cap > 0u ? (*b).cap * 2u : 4096u;
+        while (next < (*b).len + n + 1u) {
+            next = next * 2u;
+        }
+        char *p = (char *) realloc((*b).data, next);
+        if (!p) {
+            return;
+        }
+        (*b).data = p;
+        (*b).cap = next;
+    }
+    memcpy((*b).data + (*b).len, s, n);
+    (*b).len = (*b).len + n;
+    (*b).data[(*b).len] = '\0';
+}
+
+static void VexGpuBuf_puts(VexGpuBuf *b, string s)
+{
+    if (!s) {
+        return;
+    }
+    VexGpuBuf_appendN(b, s, strlen(s));
+}
+
+static void VexGpuBuf_putStr(VexGpuBuf *b, VexStr s)
+{
+    if (s.len == 0u || !s.data) {
+        return;
+    }
+    VexGpuBuf_appendN(b, s.data, s.len);
+}
+
+static void VexGpuBuf_putc(VexGpuBuf *b, char c)
+{
+    VexGpuBuf_appendN(b, &c, 1u);
+}
+
+static void VexGpuBuf_indent(VexGpuBuf *b, u32 level)
+{
+    for (u32 i = 0u; i < level; i++) {
+        VexGpuBuf_puts(b, "    ");
+    }
+}
+
+static void VexGpu_mkdirIfNeeded(string path)
+{
+    struct stat st;
+    if (stat(path, &st) == 0) {
+        return;
+    }
+    (void) mkdir(path, 0755);
+}
+
+static bool VexGpu_listContains(readonly VexGpuKernelList *list,
+                                readonly VexFile *cls,
+                                readonly VexMethod *meth)
+{
+    for (bytes i = 0u; i < (*list).count; i++) {
+        if ((*list).items[i].cls == cls && (*list).items[i].meth == meth) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void VexGpu_listPush(VexCompilerArena *arena,
+                            VexGpuKernelList *list,
+                            readonly VexFile *cls,
+                            readonly VexMethod *meth)
+{
+    if (VexGpu_listContains(list, cls, meth)) {
+        return;
+    }
+    if ((*list).count == (*list).cap) {
+        bytes next = (*list).cap > 0u ? (*list).cap * 2u : 16u;
+        (*list).items = (VexGpuKernelRef *) VexCompilerArena_grow(
+            arena, (*list).items, (*list).cap * sizeof(VexGpuKernelRef),
+            next * sizeof(VexGpuKernelRef));
+        (*list).cap = next;
+    }
+    (*list).items[(*list).count].cls = cls;
+    (*list).items[(*list).count].meth = meth;
+    (*list).count = (*list).count + 1u;
+}
+
+static void VexGpu_modVarPush(VexCompilerArena *arena,
+                              VexGpuModVarList *list,
+                              readonly VexFile *cls,
+                              readonly VexModuleVar *mv)
+{
+    for (bytes i = 0u; i < (*list).count; i++) {
+        if ((*list).items[i].cls == cls && (*list).items[i].mv == mv) {
+            return;
+        }
+    }
+    if ((*list).count == (*list).cap) {
+        bytes next = (*list).cap > 0u ? (*list).cap * 2u : 16u;
+        (*list).items = (VexGpuModVarRef *) VexCompilerArena_grow(
+            arena, (*list).items, (*list).cap * sizeof(VexGpuModVarRef),
+            next * sizeof(VexGpuModVarRef));
+        (*list).cap = next;
+    }
+    (*list).items[(*list).count].cls = cls;
+    (*list).items[(*list).count].mv = mv;
+    (*list).count = (*list).count + 1u;
+}
+
+static void VexGpu_collectScalarType(readonly VexOverseer *ov,
+                                     VexCompilerArena *arena,
+                                     VexStr typeName,
+                                     VexGpuStructList *structs,
+                                     u32 depth)
+{
+    if (!ov || !structs || typeName.len == 0u || depth > 32u) {
+        return;
+    }
+    readonly VexFile *cls = vex_overseer_find_class(ov, typeName);
+    if (!cls || !(*cls).isScalar) {
+        return;
+    }
+    for (bytes i = 0u; i < (*structs).count; i++) {
+        if ((*structs).items[i] == cls) {
+            return;
+        }
+    }
+    for (bytes f = 0u; f < (*cls).fieldCount; f++) {
+        VexGpu_collectScalarType(ov, arena, (*cls).fields[f].typeName, structs, depth + 1u);
+    }
+    if ((*structs).count == (*structs).cap) {
+        bytes next = (*structs).cap > 0u ? (*structs).cap * 2u : 16u;
+        (*structs).items = (readonly VexFile **) VexCompilerArena_grow(
+            arena, (*structs).items, (*structs).cap * sizeof(readonly VexFile *),
+            next * sizeof(readonly VexFile *));
+        (*structs).cap = next;
+    }
+    (*structs).items[(*structs).count] = cls;
+    (*structs).count = (*structs).count + 1u;
+}
+
+static readonly VexMethod *VexGpu_findMethod(readonly VexFile *cls, VexStr name)
+{
+    if (!cls) {
+        return nullptr;
+    }
+    for (bytes i = 0u; i < (*cls).methodCount; i++) {
+        readonly VexMethod *m = &(*cls).methods[i];
+        if (!(*m).isConstruct && !(*m).isDeconstruct && VexStr_equals((*m).name, name)) {
+            return m;
+        }
+    }
+    return nullptr;
+}
+
+static bool VexGpu_classHasExtern(readonly VexFile *cls, VexStr name)
+{
+    if (!cls) {
+        return false;
+    }
+    for (bytes b = 0u; b < (*cls).externCount; b++) {
+        for (bytes f = 0u; f < (*cls).externs[b].fnCount; f++) {
+            if (VexStr_equals((*cls).externs[b].fns[f].name, name)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static readonly VexModuleVar *VexGpu_findModVar(readonly VexFile *cls, VexStr name)
+{
+    if (!cls) {
+        return nullptr;
+    }
+    for (bytes i = 0u; i < (*cls).modVarCount; i++) {
+        if (VexStr_equals((*cls).modVars[i].name, name)) {
+            return &(*cls).modVars[i];
+        }
+    }
+    return nullptr;
+}
+
+struct VexGpuEntryScanCtx {
+    readonly VexOverseer *ov;
+    VexCompilerArena     *arena;
+    readonly VexFile     *curCls;
+    VexGpuKernelList     *entries;
+};
+
+static bool VexGpu_onEntryExpr(readonly VexExpr *e, any ud)
+{
+    struct VexGpuEntryScanCtx *ctx = (struct VexGpuEntryScanCtx *) ud;
+    if ((*e).kind == VEX_EXPR_CALL) {
+        readonly VexExpr *cal = (*e).as.call.callee;
+        if (cal && (*cal).kind == VEX_EXPR_MEMBER && (*cal).as.member.object &&
+            (*(*cal).as.member.object).kind == VEX_EXPR_IDENT &&
+            VexStr_equalsC((*(*cal).as.member.object).as.lit, "GpuCompute") &&
+            VexStr_equalsC((*cal).as.member.field, "fromDiscrete") &&
+            (*e).as.call.argCount == 2u && (*e).as.call.args[1] &&
+            (*(*e).as.call.args[1]).kind == VEX_EXPR_FN_REF) {
+            VexStr owner = (*(*e).as.call.args[1]).as.fnRef.owner;
+            VexStr target = (*(*e).as.call.args[1]).as.fnRef.target;
+            readonly VexFile *refCls = owner.len > 0u ? vex_overseer_find_class((*ctx).ov, owner) : (*ctx).curCls;
+            readonly VexMethod *refMeth = VexGpu_findMethod(refCls, target);
+            if (refCls && refMeth && ((*refCls).isDiscrete || (*refMeth).isDiscrete)) {
+                VexGpu_listPush((*ctx).arena, (*ctx).entries, refCls, refMeth);
+            }
+        }
+    }
+    return true;
+}
+
+static void VexGpu_scanStmtsForEntries(readonly VexOverseer *ov,
+                                       VexCompilerArena *arena,
+                                       readonly VexFile *curCls,
+                                       VexStmt *readonly *stmts,
+                                       bytes count,
+                                       VexGpuKernelList *entries)
+{
+    struct VexGpuEntryScanCtx ctx = { ov, arena, curCls, entries };
+    vex_ast_walk_stmts(stmts, count, VexGpu_onEntryExpr, nullptr, &ctx);
+}
+
+static void VexGpu_collectDepsFromMethod(readonly VexOverseer *ov,
+                                         VexCompilerArena *arena,
+                                         readonly VexFile *cls,
+                                         readonly VexMethod *meth,
+                                         VexGpuKernelList *visited,
+                                         VexGpuKernelList *helpers,
+                                         VexGpuModVarList *modVars,
+                                         VexGpuStructList *structs);
+
+struct VexGpuDepScanCtx {
+    readonly VexOverseer *ov;
+    VexCompilerArena     *arena;
+    readonly VexFile     *curCls;
+    VexGpuKernelList     *visited;
+    VexGpuKernelList     *helpers;
+    VexGpuModVarList     *modVars;
+    VexGpuStructList     *structs;
+};
+
+static bool VexGpu_onDepExpr(readonly VexExpr *e, any ud)
+{
+    struct VexGpuDepScanCtx *ctx = (struct VexGpuDepScanCtx *) ud;
+    switch ((*e).kind) {
+        case VEX_EXPR_IDENT: {
+            readonly VexModuleVar *mv = VexGpu_findModVar((*ctx).curCls, (*e).as.lit);
+            if (mv && (*mv).isFinal && (*mv).init) {
+                VexGpu_modVarPush((*ctx).arena, (*ctx).modVars, (*ctx).curCls, mv);
+                VexGpu_collectScalarType((*ctx).ov, (*ctx).arena, (*mv).typeName, (*ctx).structs, 0u);
+            }
+            break;
+        }
+        case VEX_EXPR_MEMBER: {
+            readonly VexExpr *obj = (*e).as.member.object;
+            if (obj && (*obj).kind == VEX_EXPR_IDENT) {
+                readonly VexFile *tcls = vex_overseer_find_class((*ctx).ov, (*obj).as.lit);
+                if (tcls) {
+                    readonly VexModuleVar *mv = VexGpu_findModVar(tcls, (*e).as.member.field);
+                    if (mv && (*mv).isFinal && (*mv).init) {
+                        VexGpu_modVarPush((*ctx).arena, (*ctx).modVars, tcls, mv);
+                        VexGpu_collectScalarType((*ctx).ov, (*ctx).arena, (*mv).typeName, (*ctx).structs, 0u);
+                    }
+                }
+            }
+            break;
+        }
+        case VEX_EXPR_CALL: {
+            readonly VexExpr *cal = (*e).as.call.callee;
+            readonly VexFile *targetCls = nullptr;
+            VexStr mname;
+            memset(&mname, 0, sizeof(VexStr));
+            if (cal && (*cal).kind == VEX_EXPR_IDENT) {
+                readonly VexFile *scCls = vex_overseer_find_class((*ctx).ov, (*cal).as.lit);
+                if (scCls && (*scCls).isScalar) {
+                    VexGpu_collectScalarType((*ctx).ov, (*ctx).arena, (*cal).as.lit, (*ctx).structs, 0u);
+                } else if (!VexGpu_classHasExtern((*ctx).curCls, (*cal).as.lit)) {
+                    targetCls = (*ctx).curCls;
+                    mname = (*cal).as.lit;
+                }
+            } else if (cal && (*cal).kind == VEX_EXPR_MEMBER && (*cal).as.member.object &&
+                       (*(*cal).as.member.object).kind == VEX_EXPR_IDENT) {
+                VexStr objName = (*(*cal).as.member.object).as.lit;
+                if (!VexStr_equalsC(objName, "F32") && !VexStr_equalsC(objName, "F64")) {
+                    targetCls = vex_overseer_find_class((*ctx).ov, objName);
+                    mname = (*cal).as.member.field;
+                }
+            }
+            if (targetCls && mname.len > 0u) {
+                readonly VexMethod *tm = VexGpu_findMethod(targetCls, mname);
+                if (tm && !(*tm).isIntrinsic) {
+                    VexGpu_collectDepsFromMethod((*ctx).ov, (*ctx).arena, targetCls, tm,
+                                                 (*ctx).visited, (*ctx).helpers, (*ctx).modVars, (*ctx).structs);
+                }
+            }
+            break;
+        }
+        case VEX_EXPR_CAST:
+            VexGpu_collectScalarType((*ctx).ov, (*ctx).arena, (*e).as.cast.typeName, (*ctx).structs, 0u);
+            break;
+        default:
+            break;
+    }
+    return true;
+}
+
+static bool VexGpu_onDepStmt(readonly VexStmt *s, any ud)
+{
+    struct VexGpuDepScanCtx *ctx = (struct VexGpuDepScanCtx *) ud;
+    if ((*s).kind == VEX_STMT_VAR_DECL) {
+        VexGpu_collectScalarType((*ctx).ov, (*ctx).arena, (*s).as.varDecl.typeName, (*ctx).structs, 0u);
+    } else if ((*s).kind == VEX_STMT_FOR_C) {
+        for (bytes k = 0u; k < (*s).as.forC.initCount; k++) {
+            VexGpu_collectScalarType((*ctx).ov, (*ctx).arena, (*s).as.forC.inits[k].typeName, (*ctx).structs, 0u);
+        }
+    }
+    return true;
+}
+
+static void VexGpu_collectDepsFromStmts(readonly VexOverseer *ov,
+                                        VexCompilerArena *arena,
+                                        readonly VexFile *curCls,
+                                        VexStmt *readonly *stmts,
+                                        bytes count,
+                                        VexGpuKernelList *visited,
+                                        VexGpuKernelList *helpers,
+                                        VexGpuModVarList *modVars,
+                                        VexGpuStructList *structs)
+{
+    struct VexGpuDepScanCtx ctx = { ov, arena, curCls, visited, helpers, modVars, structs };
+    vex_ast_walk_stmts(stmts, count, VexGpu_onDepExpr, VexGpu_onDepStmt, &ctx);
+}
+
+static void VexGpu_collectDepsFromMethod(readonly VexOverseer *ov,
+                                         VexCompilerArena *arena,
+                                         readonly VexFile *cls,
+                                         readonly VexMethod *meth,
+                                         VexGpuKernelList *visited,
+                                         VexGpuKernelList *helpers,
+                                         VexGpuModVarList *modVars,
+                                         VexGpuStructList *structs)
+{
+    if (!cls || !meth || VexGpu_listContains(visited, cls, meth)) {
+        return;
+    }
+    VexGpu_listPush(arena, visited, cls, meth);
+    VexGpu_collectScalarType(ov, arena, (*meth).returnType, structs, 0u);
+    for (bytes p = 0u; p < (*meth).paramCount; p++) {
+        VexGpu_collectScalarType(ov, arena, (*meth).params[p].typeName, structs, 0u);
+    }
+    VexGpu_collectDepsFromStmts(ov, arena, cls, (*meth).body, (*meth).bodyCount, visited, helpers, modVars, structs);
+    VexGpu_listPush(arena, helpers, cls, meth);
+}
+
+static string VexGpu_mapType(VexGpuTarget target, VexStr t)
+{
+    if (VexStr_equalsC(t, "fn") || VexStr_equalsC(t, "void") || t.len == 0u) {
+        return "void";
+    }
+    readonly VexPrimMeta *m = vex_prim_find(t);
+    if (m) {
+        string mapped = target == VEX_GPU_METAL ? (*m).msl : (*m).glsl;
+        if (mapped) {
+            return mapped;
+        }
+    }
+    return "float";
+}
+
+static void VexGpu_emitType(readonly VexOverseer *ov, VexGpuTarget target, VexGpuBuf *out, VexStr t)
+{
+    if (ov && t.len > 0u) {
+        readonly VexFile *cls = vex_overseer_find_class(ov, t);
+        if (cls && (*cls).isScalar) {
+            VexGpuBuf_putStr(out, (*cls).className);
+            return;
+        }
+    }
+    VexGpuBuf_puts(out, VexGpu_mapType(target, t));
+}
+
+struct VexGpuMathEntry {
+    string a;
+    string b;
+    string c;
+    string msl;
+    string glsl;
+};
+
+static string VexGpu_lookupMath(VexGpuTarget target, VexStr fnName,
+                                readonly struct VexGpuMathEntry *table, bytes count)
+{
+    for (bytes i = 0u; i < count; i++) {
+        if (VexStr_equalsC(fnName, table[i].a) ||
+            (table[i].b && VexStr_equalsC(fnName, table[i].b)) ||
+            (table[i].c && VexStr_equalsC(fnName, table[i].c))) {
+            return target == VEX_GPU_METAL ? table[i].msl : table[i].glsl;
+        }
+    }
+    return nullptr;
+}
+
+static string VexGpu_mapExternMath(VexGpuTarget target, VexStr fnName)
+{
+    static readonly struct VexGpuMathEntry table[] = {
+        { "sinf",       "sin",       nullptr,     "precise::sin",  "_vex_strict_sinf"  },
+        { "cosf",       "cos",       nullptr,     "precise::cos",  "_vex_strict_cosf"  },
+        { "tanf",       "tan",       nullptr,     "precise::tan",  "_vex_strict_tanf"  },
+        { "tanhf",      "tanh",      nullptr,     "precise::tanh", "_vex_strict_tanhf" },
+        { "asinf",      "asin",      nullptr,     "asin",          "asin"              },
+        { "acosf",      "acos",      nullptr,     "acos",          "acos"              },
+        { "atanf",      "atan",      nullptr,     "atan",          "atan"              },
+        { "atan2f",     "atan2",     nullptr,     "atan2",         "atan"              },
+        { "sqrtf",      "sqrt",      nullptr,     "precise::sqrt", "sqrt"              },
+        { "powf",       "pow",       nullptr,     "precise::pow",  "pow"               },
+        { "expf",       "exp",       nullptr,     "precise::exp",  "exp"               },
+        { "logf",       "log",       nullptr,     "precise::log",  "log"               },
+        { "fabsf",      "fabs",      nullptr,     "fabs",          "abs"               },
+        { "floorf",     "floor",     nullptr,     "floor",         "floor"             },
+        { "ceilf",      "ceil",      nullptr,     "ceil",          "ceil"              },
+        { "roundf",     "round",     nullptr,     "round",         "round"             },
+        { "truncf",     "trunc",     nullptr,     "trunc",         "trunc"             },
+        { "rintf",      "rint",      nullptr,     "rint",          "roundEven"         },
+        { "nearbyintf", "nearbyint", nullptr,     "rint",          "roundEven"         }
+    };
+    return VexGpu_lookupMath(target, fnName, table, sizeof(table) / sizeof(table[0]));
+}
+
+static string VexGpu_mapFastMath(VexGpuTarget target, VexStr fnName)
+{
+    static readonly struct VexGpuMathEntry table[] = {
+        { "sinf",     "sind",     "sin",     "fast::sin",   "sin"         },
+        { "cosf",     "cosd",     "cos",     "fast::cos",   "cos"         },
+        { "tanf",     "tand",     "tan",     "fast::tan",   "tan"         },
+        { "invSqrtf", "invSqrtd", "invSqrt", "fast::rsqrt", "inversesqrt" },
+        { "sqrtf",    "sqrtd",    "sqrt",    "fast::sqrt",  "sqrt"        },
+        { "expf",     "expd",     "exp",     "fast::exp",   "exp"         },
+        { "logf",     "logd",     "log",     "fast::log",   "log"         },
+        { "powf",     "powd",     "pow",     "fast::pow",   "pow"         }
+    };
+    return VexGpu_lookupMath(target, fnName, table, sizeof(table) / sizeof(table[0]));
+}
+
+static bool VexGpu_isUniformParam(readonly VexGpuEmitCtx *ctx, VexStr name)
+{
+    if (!(*ctx).inEntry || !(*ctx).entryMeth) {
+        return false;
+    }
+    for (bytes i = 0u; i < (*(*ctx).entryMeth).paramCount; i++) {
+        readonly VexParam *p = &(*(*ctx).entryMeth).params[i];
+        if (!(*p).isSlice && !VexStr_equalsC((*p).name, "gid") && VexStr_equals((*p).name, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool VexGpu_isSliceParam(readonly VexGpuEmitCtx *ctx, VexStr name)
+{
+    if (!(*ctx).inEntry || !(*ctx).entryMeth) {
+        return false;
+    }
+    for (bytes i = 0u; i < (*(*ctx).entryMeth).paramCount; i++) {
+        readonly VexParam *p = &(*(*ctx).entryMeth).params[i];
+        if ((*p).isSlice && VexStr_equals((*p).name, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static string VexGpu_tokOp(VexTokenKind op)
+{
+    return vex_tok_op_str(op);
+}
+
+static void VexGpu_emitFloatLit(VexGpuEmitCtx *ctx, VexStr lit)
+{
+    bytes n = lit.len;
+    if (n > 0u && (lit.data[n - 1u] == 'f' || lit.data[n - 1u] == 'F' ||
+                   lit.data[n - 1u] == 'd' || lit.data[n - 1u] == 'D')) {
+        n = n - 1u;
+    }
+    VexGpuBuf_appendN((*ctx).out, lit.data, n);
+    if ((*ctx).target == VEX_GPU_METAL) {
+        VexGpuBuf_putc((*ctx).out, 'f');
+    }
+}
+
+static void VexGpu_emitIntLit(VexGpuEmitCtx *ctx, VexStr lit)
+{
+    VexGpuBuf_putStr((*ctx).out, lit);
+    if (lit.len > 2u && lit.data[0] == '0' && (lit.data[1] == 'x' || lit.data[1] == 'X')) {
+        VexGpuBuf_putc((*ctx).out, 'u');
+    }
+}
+
+static void VexGpu_emitExpr(VexGpuEmitCtx *ctx, readonly VexExpr *e)
+{
+    if (!e) {
+        return;
+    }
+    VexGpuBuf *out = (*ctx).out;
+    switch ((*e).kind) {
+        case VEX_EXPR_INT:
+            VexGpu_emitIntLit(ctx, (*e).as.lit);
+            break;
+        case VEX_EXPR_FLOAT:
+            VexGpu_emitFloatLit(ctx, (*e).as.lit);
+            break;
+        case VEX_EXPR_BOOL:
+            VexGpuBuf_puts(out, (*e).as.boolVal ? "true" : "false");
+            break;
+        case VEX_EXPR_IDENT: {
+            VexStr name = (*e).as.lit;
+            if (VexGpu_isUniformParam(ctx, name)) {
+                VexGpuBuf_puts(out, "_vp.");
+                VexGpuBuf_putStr(out, name);
+            } else if ((*ctx).target == VEX_GPU_GLSL && VexGpu_isSliceParam(ctx, name)) {
+                VexGpuBuf_puts(out, "_buf_");
+                VexGpuBuf_putStr(out, name);
+                VexGpuBuf_puts(out, ".data");
+            } else {
+                readonly VexModuleVar *mv = VexGpu_findModVar((*ctx).curCls, name);
+                if (mv && (*mv).isFinal && (*mv).init) {
+                    VexGpuBuf_putStr(out, (*(*ctx).curCls).className);
+                    VexGpuBuf_putc(out, '_');
+                    VexGpuBuf_putStr(out, name);
+                } else {
+                    VexGpuBuf_putStr(out, name);
+                }
+            }
+            break;
+        }
+        case VEX_EXPR_MEMBER: {
+            readonly VexExpr *obj = (*e).as.member.object;
+            if (obj && (*obj).kind == VEX_EXPR_IDENT) {
+                readonly VexFile *tcls = vex_overseer_find_class((*ctx).ov, (*obj).as.lit);
+                if (tcls && VexGpu_findModVar(tcls, (*e).as.member.field)) {
+                    VexGpuBuf_putStr(out, (*tcls).className);
+                    VexGpuBuf_putc(out, '_');
+                    VexGpuBuf_putStr(out, (*e).as.member.field);
+                    break;
+                }
+            }
+            VexGpu_emitExpr(ctx, obj);
+            VexGpuBuf_putc(out, '.');
+            VexGpuBuf_putStr(out, (*e).as.member.field);
+            break;
+        }
+        case VEX_EXPR_INDEX:
+            VexGpu_emitExpr(ctx, (*e).as.index.object);
+            VexGpuBuf_putc(out, '[');
+            VexGpu_emitExpr(ctx, (*e).as.index.index);
+            VexGpuBuf_putc(out, ']');
+            break;
+        case VEX_EXPR_CAST: {
+            if ((*ctx).target == VEX_GPU_METAL) {
+                VexGpuBuf_puts(out, "((");
+                VexGpu_emitType((*ctx).ov, (*ctx).target, out, (*e).as.cast.typeName);
+                VexGpuBuf_puts(out, ")(");
+                VexGpu_emitExpr(ctx, (*e).as.cast.operand);
+                VexGpuBuf_puts(out, "))");
+            } else {
+                VexGpu_emitType((*ctx).ov, (*ctx).target, out, (*e).as.cast.typeName);
+                VexGpuBuf_putc(out, '(');
+                VexGpu_emitExpr(ctx, (*e).as.cast.operand);
+                VexGpuBuf_putc(out, ')');
+            }
+            break;
+        }
+        case VEX_EXPR_UNARY:
+            VexGpuBuf_putc(out, '(');
+            VexGpuBuf_puts(out, VexGpu_tokOp((*e).as.unary.op));
+            VexGpu_emitExpr(ctx, (*e).as.unary.operand);
+            VexGpuBuf_putc(out, ')');
+            break;
+        case VEX_EXPR_POSTFIX:
+            VexGpuBuf_putc(out, '(');
+            VexGpu_emitExpr(ctx, (*e).as.postfix.operand);
+            VexGpuBuf_puts(out, VexGpu_tokOp((*e).as.postfix.op));
+            VexGpuBuf_putc(out, ')');
+            break;
+        case VEX_EXPR_BINARY:
+            VexGpuBuf_putc(out, '(');
+            VexGpu_emitExpr(ctx, (*e).as.binary.left);
+            VexGpuBuf_putc(out, ' ');
+            VexGpuBuf_puts(out, VexGpu_tokOp((*e).as.binary.op));
+            VexGpuBuf_putc(out, ' ');
+            VexGpu_emitExpr(ctx, (*e).as.binary.right);
+            VexGpuBuf_putc(out, ')');
+            break;
+        case VEX_EXPR_TERNARY:
+            VexGpuBuf_putc(out, '(');
+            VexGpu_emitExpr(ctx, (*e).as.ternary.cond);
+            VexGpuBuf_puts(out, " ? ");
+            VexGpu_emitExpr(ctx, (*e).as.ternary.thenExpr);
+            VexGpuBuf_puts(out, " : ");
+            VexGpu_emitExpr(ctx, (*e).as.ternary.elseExpr);
+            VexGpuBuf_putc(out, ')');
+            break;
+        case VEX_EXPR_CALL: {
+            readonly VexExpr *cal = (*e).as.call.callee;
+            bool isScalarCtor = false;
+            if (cal && (*cal).kind == VEX_EXPR_IDENT) {
+                VexStr fnName = (*cal).as.lit;
+                readonly VexFile *scCls = vex_overseer_find_class((*ctx).ov, fnName);
+                if (scCls && (*scCls).isScalar) {
+                    VexGpuBuf_putStr(out, (*scCls).className);
+                    isScalarCtor = true;
+                } else if (VexGpu_classHasExtern((*ctx).curCls, fnName)) {
+                    string mapped = VexGpu_mapExternMath((*ctx).target, fnName);
+                    if (mapped) {
+                        VexGpuBuf_puts(out, mapped);
+                    } else {
+                        VexGpuBuf_putStr(out, fnName);
+                    }
+                } else {
+                    VexGpuBuf_putStr(out, (*(*ctx).curCls).className);
+                    VexGpuBuf_putc(out, '_');
+                    VexGpuBuf_putStr(out, fnName);
+                }
+            } else if (cal && (*cal).kind == VEX_EXPR_MEMBER && (*cal).as.member.object &&
+                       (*(*cal).as.member.object).kind == VEX_EXPR_IDENT) {
+                VexStr objName = (*(*cal).as.member.object).as.lit;
+                VexStr fnName = (*cal).as.member.field;
+                if (VexStr_equalsC(objName, "F32") && VexStr_equalsC(fnName, "toBits")) {
+                    VexGpuBuf_puts(out, (*ctx).target == VEX_GPU_METAL ? "as_type<uint>" : "floatBitsToUint");
+                } else if (VexStr_equalsC(objName, "F32") && VexStr_equalsC(fnName, "fromBits")) {
+                    VexGpuBuf_puts(out, (*ctx).target == VEX_GPU_METAL ? "as_type<float>" : "uintBitsToFloat");
+                } else if (VexStr_equalsC(objName, "FastMath")) {
+                    string fm = VexGpu_mapFastMath((*ctx).target, fnName);
+                    if (fm) {
+                        VexGpuBuf_puts(out, fm);
+                    } else {
+                        VexGpuBuf_putStr(out, objName);
+                        VexGpuBuf_putc(out, '_');
+                        VexGpuBuf_putStr(out, fnName);
+                    }
+                } else {
+                    VexGpuBuf_putStr(out, objName);
+                    VexGpuBuf_putc(out, '_');
+                    VexGpuBuf_putStr(out, fnName);
+                }
+            } else {
+                VexGpu_emitExpr(ctx, cal);
+            }
+            VexGpuBuf_putc(out, (isScalarCtor && (*ctx).target == VEX_GPU_METAL) ? '{' : '(');
+            for (bytes i = 0u; i < (*e).as.call.argCount; i++) {
+                if (i > 0u) {
+                    VexGpuBuf_puts(out, ", ");
+                }
+                VexGpu_emitExpr(ctx, (*e).as.call.args[i]);
+            }
+            VexGpuBuf_putc(out, (isScalarCtor && (*ctx).target == VEX_GPU_METAL) ? '}' : ')');
+            break;
+        }
+        default:
+            VexGpuBuf_puts(out, "0");
+            break;
+    }
+}
+
+static void VexGpu_emitStmts(VexGpuEmitCtx *ctx, VexStmt *readonly *stmts, bytes count);
+
+static void VexGpu_emitStmt(VexGpuEmitCtx *ctx, readonly VexStmt *s)
+{
+    if (!s) {
+        return;
+    }
+    VexGpuBuf *out = (*ctx).out;
+    switch ((*s).kind) {
+        case VEX_STMT_VAR_DECL:
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpu_emitType((*ctx).ov, (*ctx).target, out, (*s).as.varDecl.typeName);
+            VexGpuBuf_putc(out, ' ');
+            VexGpuBuf_putStr(out, (*s).as.varDecl.varName);
+            if ((*s).as.varDecl.init) {
+                VexGpuBuf_puts(out, " = ");
+                VexGpu_emitExpr(ctx, (*s).as.varDecl.init);
+            }
+            VexGpuBuf_puts(out, ";\n");
+            break;
+        case VEX_STMT_ASSIGN:
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpu_emitExpr(ctx, (*s).as.assign.target);
+            VexGpuBuf_putc(out, ' ');
+            VexGpuBuf_puts(out, VexGpu_tokOp((*s).as.assign.op));
+            VexGpuBuf_putc(out, ' ');
+            VexGpu_emitExpr(ctx, (*s).as.assign.value);
+            VexGpuBuf_puts(out, ";\n");
+            break;
+        case VEX_STMT_RETURN:
+            VexGpuBuf_indent(out, (*ctx).indent);
+            if ((*s).as.ret.value) {
+                if ((*ctx).target == VEX_GPU_GLSL && (*ctx).curCls && (*ctx).curMeth &&
+                    VexStr_equalsC((*(*ctx).curCls).className, "StrictMath")) {
+                    VexGpuBuf_puts(out, "precise ");
+                    VexGpuBuf_puts(out, VexGpu_mapType((*ctx).target, (*(*ctx).curMeth).returnType));
+                    VexGpuBuf_puts(out, " _vex_strict = ");
+                    VexGpu_emitExpr(ctx, (*s).as.ret.value);
+                    VexGpuBuf_puts(out, ";\n");
+                    VexGpuBuf_indent(out, (*ctx).indent);
+                    VexGpuBuf_puts(out, "return _vex_strict;\n");
+                } else {
+                    VexGpuBuf_puts(out, "return ");
+                    VexGpu_emitExpr(ctx, (*s).as.ret.value);
+                    VexGpuBuf_puts(out, ";\n");
+                }
+            } else {
+                VexGpuBuf_puts(out, "return;\n");
+            }
+            break;
+        case VEX_STMT_IF:
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpuBuf_puts(out, "if (");
+            VexGpu_emitExpr(ctx, (*s).as.ifStmt.cond);
+            VexGpuBuf_puts(out, ") {\n");
+            (*ctx).indent = (*ctx).indent + 1u;
+            VexGpu_emitStmts(ctx, (*s).as.ifStmt.thenStmts, (*s).as.ifStmt.thenCount);
+            (*ctx).indent = (*ctx).indent - 1u;
+            if ((*s).as.ifStmt.elseCount > 0u) {
+                VexGpuBuf_indent(out, (*ctx).indent);
+                VexGpuBuf_puts(out, "} else {\n");
+                (*ctx).indent = (*ctx).indent + 1u;
+                VexGpu_emitStmts(ctx, (*s).as.ifStmt.elseStmts, (*s).as.ifStmt.elseCount);
+                (*ctx).indent = (*ctx).indent - 1u;
+            }
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpuBuf_puts(out, "}\n");
+            break;
+        case VEX_STMT_WHILE:
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpuBuf_puts(out, "while (");
+            VexGpu_emitExpr(ctx, (*s).as.whileStmt.cond);
+            VexGpuBuf_puts(out, ") {\n");
+            (*ctx).indent = (*ctx).indent + 1u;
+            VexGpu_emitStmts(ctx, (*s).as.whileStmt.body, (*s).as.whileStmt.bodyCount);
+            (*ctx).indent = (*ctx).indent - 1u;
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpuBuf_puts(out, "}\n");
+            break;
+        case VEX_STMT_FOR_C:
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpuBuf_puts(out, "for (");
+            if ((*s).as.forC.initCount > 0u) {
+                VexGpu_emitType((*ctx).ov, (*ctx).target, out, (*s).as.forC.inits[0].typeName);
+                VexGpuBuf_putc(out, ' ');
+                for (bytes k = 0u; k < (*s).as.forC.initCount; k++) {
+                    if (k > 0u) {
+                        VexGpuBuf_puts(out, ", ");
+                    }
+                    VexGpuBuf_putStr(out, (*s).as.forC.inits[k].varName);
+                    if ((*s).as.forC.inits[k].init) {
+                        VexGpuBuf_puts(out, " = ");
+                        VexGpu_emitExpr(ctx, (*s).as.forC.inits[k].init);
+                    }
+                }
+            }
+            VexGpuBuf_puts(out, "; ");
+            if ((*s).as.forC.cond) {
+                VexGpu_emitExpr(ctx, (*s).as.forC.cond);
+            }
+            VexGpuBuf_puts(out, "; ");
+            if ((*s).as.forC.step) {
+                VexGpu_emitExpr(ctx, (*s).as.forC.step);
+            } else if ((*s).as.forC.stepStmt && (*(*s).as.forC.stepStmt).kind == VEX_STMT_ASSIGN) {
+                VexGpu_emitExpr(ctx, (*(*s).as.forC.stepStmt).as.assign.target);
+                VexGpuBuf_putc(out, ' ');
+                VexGpuBuf_puts(out, VexGpu_tokOp((*(*s).as.forC.stepStmt).as.assign.op));
+                VexGpuBuf_putc(out, ' ');
+                VexGpu_emitExpr(ctx, (*(*s).as.forC.stepStmt).as.assign.value);
+            }
+            VexGpuBuf_puts(out, ") {\n");
+            (*ctx).indent = (*ctx).indent + 1u;
+            VexGpu_emitStmts(ctx, (*s).as.forC.body, (*s).as.forC.bodyCount);
+            (*ctx).indent = (*ctx).indent - 1u;
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpuBuf_puts(out, "}\n");
+            break;
+        case VEX_STMT_BREAK:
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpuBuf_puts(out, "break;\n");
+            break;
+        case VEX_STMT_CONTINUE:
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpuBuf_puts(out, "continue;\n");
+            break;
+        case VEX_STMT_EXPR:
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpu_emitExpr(ctx, (*s).as.exprStmt.expr);
+            VexGpuBuf_puts(out, ";\n");
+            break;
+        case VEX_STMT_BLOCK:
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpuBuf_puts(out, "{\n");
+            (*ctx).indent = (*ctx).indent + 1u;
+            VexGpu_emitStmts(ctx, (*s).as.block.stmts, (*s).as.block.count);
+            (*ctx).indent = (*ctx).indent - 1u;
+            VexGpuBuf_indent(out, (*ctx).indent);
+            VexGpuBuf_puts(out, "}\n");
+            break;
+        default:
+            break;
+    }
+}
+
+static void VexGpu_emitStmts(VexGpuEmitCtx *ctx, VexStmt *readonly *stmts, bytes count)
+{
+    for (bytes i = 0u; i < count; i++) {
+        VexGpu_emitStmt(ctx, stmts[i]);
+    }
+}
+
+static void VexGpu_emitShader(readonly VexOverseer *ov,
+                              VexCompilerArena *arena,
+                              readonly VexFile *entryCls,
+                              readonly VexMethod *entryMeth,
+                              VexGpuTarget target,
+                              VexGpuBuf *out)
+{
+    VexGpuKernelList visited;
+    VexGpuKernelList helpers;
+    VexGpuModVarList modVars;
+    VexGpuStructList structs;
+    memset(&visited, 0, sizeof(VexGpuKernelList));
+    memset(&helpers, 0, sizeof(VexGpuKernelList));
+    memset(&modVars, 0, sizeof(VexGpuModVarList));
+    memset(&structs, 0, sizeof(VexGpuStructList));
+
+    VexGpu_listPush(arena, &visited, entryCls, entryMeth);
+    VexGpu_collectScalarType(ov, arena, (*entryMeth).returnType, &structs, 0u);
+    for (bytes p = 0u; p < (*entryMeth).paramCount; p++) {
+        VexGpu_collectScalarType(ov, arena, (*entryMeth).params[p].typeName, &structs, 0u);
+    }
+    VexGpu_collectDepsFromStmts(ov, arena, entryCls, (*entryMeth).body, (*entryMeth).bodyCount,
+                                &visited, &helpers, &modVars, &structs);
+
+    if (target == VEX_GPU_METAL) {
+        VexGpuBuf_puts(out, "#include <metal_stdlib>\nusing namespace metal;\n\n");
+    } else {
+        VexGpuBuf_puts(out, "#version 450\nlayout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;\n\n");
+        bool usesStrict = false;
+        for (bytes i = 0u; i < helpers.count; i++) {
+            if (VexStr_equalsC((*helpers.items[i].cls).className, "StrictMath")) {
+                usesStrict = true;
+                break;
+            }
+        }
+        if (usesStrict) {
+            VexGpuBuf_puts(out,
+                "float _vex_strict_sinf(float x) {\n"
+                "    if (abs(x) > 524288.0) { return sin(x); }\n"
+                "    float k = roundEven(x * 0.15915494309189535);\n"
+                "    precise float w0 = ((x - k * 6.28125) - k * 1.9350051879882812e-3) - k * 3.019915979507459e-7;\n"
+                "    float w1 = (w0 > 1.57079637) ? (3.14159274 - w0) : w0;\n"
+                "    float w = (w1 < -1.57079637) ? (-3.14159274 - w1) : w1;\n"
+                "    float w2 = w * w;\n"
+                "    return w * (1.0 + w2 * (-1.66666667e-1 + w2 * (8.33333333e-3 + w2 * (-1.98412698e-4 + w2 * (2.75573192e-6 + w2 * -2.50521084e-8)))));\n"
+                "}\n\n"
+                "float _vex_strict_cosf(float x) {\n"
+                "    if (abs(x) > 524288.0) { return cos(x); }\n"
+                "    float k = roundEven(x * 0.15915494309189535);\n"
+                "    precise float w0 = ((x - k * 6.28125) - k * 1.9350051879882812e-3) - k * 3.019915979507459e-7;\n"
+                "    float s0 = w0 + 1.57079637;\n"
+                "    float w = (s0 > 1.57079637) ? (3.14159274 - s0) : s0;\n"
+                "    float w2 = w * w;\n"
+                "    return w * (1.0 + w2 * (-1.66666667e-1 + w2 * (8.33333333e-3 + w2 * (-1.98412698e-4 + w2 * (2.75573192e-6 + w2 * -2.50521084e-8)))));\n"
+                "}\n\n"
+                "float _vex_strict_tanf(float x) {\n"
+                "    return _vex_strict_sinf(x) / _vex_strict_cosf(x);\n"
+                "}\n\n"
+                "float _vex_strict_tanhf(float x) {\n"
+                "    if (x >= 10.0) { return 1.0; }\n"
+                "    if (x <= -10.0) { return -1.0; }\n"
+                "    float e2 = exp(2.0 * x);\n"
+                "    return (e2 - 1.0) / (e2 + 1.0);\n"
+                "}\n\n");
+        }
+    }
+
+    for (bytes i = 0u; i < structs.count; i++) {
+        readonly VexFile *sc = structs.items[i];
+        VexGpuBuf_puts(out, "struct ");
+        VexGpuBuf_putStr(out, (*sc).className);
+        VexGpuBuf_puts(out, " {\n");
+        for (bytes f = 0u; f < (*sc).fieldCount; f++) {
+            VexGpuBuf_puts(out, "    ");
+            VexGpu_emitType(ov, target, out, (*sc).fields[f].typeName);
+            VexGpuBuf_putc(out, ' ');
+            VexGpuBuf_putStr(out, (*sc).fields[f].name);
+            VexGpuBuf_puts(out, ";\n");
+        }
+        VexGpuBuf_puts(out, "};\n\n");
+    }
+
+    VexGpuEmitCtx ctx;
+    memset(&ctx, 0, sizeof(VexGpuEmitCtx));
+    ctx.ov = ov;
+    ctx.target = target;
+    ctx.entryMeth = entryMeth;
+    ctx.out = out;
+
+    for (bytes i = 0u; i < modVars.count; i++) {
+        readonly VexFile *mc = modVars.items[i].cls;
+        readonly VexModuleVar *mv = modVars.items[i].mv;
+        ctx.curCls = mc;
+        ctx.curMeth = nullptr;
+        ctx.inEntry = false;
+        VexGpuBuf_puts(out, target == VEX_GPU_METAL ? "constant " : "const ");
+        VexGpu_emitType(ov, target, out, (*mv).typeName);
+        VexGpuBuf_putc(out, ' ');
+        VexGpuBuf_putStr(out, (*mc).className);
+        VexGpuBuf_putc(out, '_');
+        VexGpuBuf_putStr(out, (*mv).name);
+        VexGpuBuf_puts(out, " = ");
+        VexGpu_emitExpr(&ctx, (*mv).init);
+        VexGpuBuf_puts(out, ";\n");
+    }
+    if (modVars.count > 0u) {
+        VexGpuBuf_putc(out, '\n');
+    }
+
+    for (bytes i = 0u; i < helpers.count; i++) {
+        readonly VexFile *hc = helpers.items[i].cls;
+        readonly VexMethod *hm = helpers.items[i].meth;
+        ctx.curCls = hc;
+        ctx.curMeth = hm;
+        ctx.inEntry = false;
+        ctx.indent = 1u;
+        if (target == VEX_GPU_METAL) {
+            VexGpuBuf_puts(out, "static inline ");
+        }
+        VexGpu_emitType(ov, target, out, (*hm).returnType);
+        VexGpuBuf_putc(out, ' ');
+        VexGpuBuf_putStr(out, (*hc).className);
+        VexGpuBuf_putc(out, '_');
+        VexGpuBuf_putStr(out, (*hm).name);
+        VexGpuBuf_putc(out, '(');
+        for (bytes p = 0u; p < (*hm).paramCount; p++) {
+            if (p > 0u) {
+                VexGpuBuf_puts(out, ", ");
+            }
+            VexGpu_emitType(ov, target, out, (*hm).params[p].typeName);
+            VexGpuBuf_putc(out, ' ');
+            VexGpuBuf_putStr(out, (*hm).params[p].name);
+        }
+        VexGpuBuf_puts(out, ") {\n");
+        VexGpu_emitStmts(&ctx, (*hm).body, (*hm).bodyCount);
+        VexGpuBuf_puts(out, "}\n\n");
+    }
+
+    bool hasUniforms = false;
+    for (bytes p = 0u; p < (*entryMeth).paramCount; p++) {
+        readonly VexParam *prm = &(*entryMeth).params[p];
+        if (!(*prm).isSlice && !VexStr_equalsC((*prm).name, "gid")) {
+            hasUniforms = true;
+            break;
+        }
+    }
+
+    if (target == VEX_GPU_METAL) {
+        if (hasUniforms) {
+            VexGpuBuf_puts(out, "struct _VexParams {\n");
+            for (bytes p = 0u; p < (*entryMeth).paramCount; p++) {
+                readonly VexParam *prm = &(*entryMeth).params[p];
+                if (!(*prm).isSlice && !VexStr_equalsC((*prm).name, "gid")) {
+                    VexGpuBuf_puts(out, "    ");
+                    VexGpu_emitType(ov, target, out, (*prm).typeName);
+                    VexGpuBuf_putc(out, ' ');
+                    VexGpuBuf_putStr(out, (*prm).name);
+                    VexGpuBuf_puts(out, ";\n");
+                }
+            }
+            VexGpuBuf_puts(out, "};\n\n");
+        }
+        VexGpuBuf_puts(out, "kernel void ");
+        VexGpuBuf_putStr(out, (*entryCls).className);
+        VexGpuBuf_putc(out, '_');
+        VexGpuBuf_putStr(out, (*entryMeth).name);
+        VexGpuBuf_putc(out, '(');
+        u32 bindIdx = 0u;
+        bool firstArg = true;
+        for (bytes p = 0u; p < (*entryMeth).paramCount; p++) {
+            readonly VexParam *prm = &(*entryMeth).params[p];
+            if ((*prm).isSlice) {
+                if (!firstArg) {
+                    VexGpuBuf_puts(out, ", ");
+                }
+                firstArg = false;
+                char bindBuf[32];
+                snprintf(bindBuf, sizeof(bindBuf), " [[buffer(%u)]]", bindIdx);
+                VexGpuBuf_puts(out, "device ");
+                VexGpu_emitType(ov, target, out, (*prm).typeName);
+                VexGpuBuf_puts(out, " *");
+                VexGpuBuf_putStr(out, (*prm).name);
+                VexGpuBuf_puts(out, bindBuf);
+                bindIdx = bindIdx + 1u;
+            }
+        }
+        if (hasUniforms) {
+            if (!firstArg) {
+                VexGpuBuf_puts(out, ", ");
+            }
+            firstArg = false;
+            char bindBuf[48];
+            snprintf(bindBuf, sizeof(bindBuf), "constant _VexParams &_vp [[buffer(%u)]]", bindIdx);
+            VexGpuBuf_puts(out, bindBuf);
+        }
+        if (!firstArg) {
+            VexGpuBuf_puts(out, ", ");
+        }
+        VexGpuBuf_puts(out, "uint gid [[thread_position_in_grid]]) {\n");
+    } else {
+        u32 bindIdx = 0u;
+        for (bytes p = 0u; p < (*entryMeth).paramCount; p++) {
+            readonly VexParam *prm = &(*entryMeth).params[p];
+            if ((*prm).isSlice) {
+                char hdr[96];
+                snprintf(hdr, sizeof(hdr), "layout(std430, set = 0, binding = %u) buffer _VexBuf_%u {\n    ",
+                         bindIdx, bindIdx);
+                VexGpuBuf_puts(out, hdr);
+                VexGpu_emitType(ov, target, out, (*prm).typeName);
+                VexGpuBuf_puts(out, " data[];\n} _buf_");
+                VexGpuBuf_putStr(out, (*prm).name);
+                VexGpuBuf_puts(out, ";\n\n");
+                bindIdx = bindIdx + 1u;
+            }
+        }
+        if (hasUniforms) {
+            char hdr[96];
+            snprintf(hdr, sizeof(hdr), "layout(std430, set = 0, binding = %u) readonly buffer _VexParams {\n", bindIdx);
+            VexGpuBuf_puts(out, hdr);
+            for (bytes p = 0u; p < (*entryMeth).paramCount; p++) {
+                readonly VexParam *prm = &(*entryMeth).params[p];
+                if (!(*prm).isSlice && !VexStr_equalsC((*prm).name, "gid")) {
+                    VexGpuBuf_puts(out, "    ");
+                    VexGpu_emitType(ov, target, out, (*prm).typeName);
+                    VexGpuBuf_putc(out, ' ');
+                    VexGpuBuf_putStr(out, (*prm).name);
+                    VexGpuBuf_puts(out, ";\n");
+                }
+            }
+            VexGpuBuf_puts(out, "} _vp;\n\n");
+        }
+        VexGpuBuf_puts(out, "void main() {\n    uint gid = gl_GlobalInvocationID.x;\n");
+    }
+
+    ctx.curCls = entryCls;
+    ctx.curMeth = entryMeth;
+    ctx.inEntry = true;
+    ctx.indent = 1u;
+    VexGpu_emitStmts(&ctx, (*entryMeth).body, (*entryMeth).bodyCount);
+    VexGpuBuf_puts(out, "}\n");
+}
+
+static bool VexGpu_writeFile(string path, readonly char *data, bytes len)
+{
+    FILE *fp = fopen(path, "wb");
+    if (!fp) {
+        fprintf(stderr, "vexc: cannot write GPU shader '%s': %s\n", path, strerror(errno));
+        return false;
+    }
+    if (len > 0u && fwrite(data, 1u, len, fp) != len) {
+        fclose(fp);
+        return false;
+    }
+    fclose(fp);
+    return true;
+}
+
+static void VexGpu_writeCStringLiteral(FILE *fp, readonly char *data, bytes len)
+{
+    fputc('"', fp);
+    for (bytes i = 0u; i < len; i++) {
+        char c = data[i];
+        if (c == '\\') {
+            fputs("\\\\", fp);
+        } else if (c == '"') {
+            fputs("\\\"", fp);
+        } else if (c == '\n') {
+            fputs("\\n\"\n    \"", fp);
+        } else if (c == '\r') {
+            fputs("\\r", fp);
+        } else {
+            fputc(c, fp);
+        }
+    }
+    fputc('"', fp);
+}
+
+static bool VexGpu_compileSpirv(string compPath, string spvPath)
+{
+    static readonly string candidates[] = {
+        "/opt/homebrew/bin/glslangValidator",
+        "/usr/local/bin/glslangValidator",
+        "glslangValidator"
+    };
+    string tool = nullptr;
+    for (bytes i = 0u; i < 3u; i++) {
+        struct stat st;
+        if (i < 2u) {
+            if (stat(candidates[i], &st) == 0) {
+                tool = candidates[i];
+                break;
+            }
+        } else {
+            tool = candidates[i];
+        }
+    }
+    char cmd[2048];
+    snprintf(cmd, sizeof(cmd), "%s -V \"%s\" -o \"%s\" >/dev/null", tool, compPath, spvPath);
+    int rc = system(cmd);
+    if (rc != 0) {
+        fprintf(stderr, "vexc: SPIR-V compilation failed for '%s' (exit %d)\n", compPath, rc);
+        return false;
+    }
+    return true;
+}
+
+bool vex_emit_gpu_program(readonly VexOverseer *ov,
+                          VexCompilerArena *arena,
+                          readonly VexFile *files,
+                          bytes fileCount,
+                          string outDir,
+                          bool isSoftwareOnly)
+{
+    VexGpuKernelList entries;
+    memset(&entries, 0, sizeof(VexGpuKernelList));
+
+    for (bytes i = 0u; i < fileCount; i++) {
+        for (bytes m = 0u; m < files[i].methodCount; m++) {
+            VexGpu_scanStmtsForEntries(ov, arena, &files[i],
+                                       files[i].methods[m].body,
+                                       files[i].methods[m].bodyCount,
+                                       &entries);
+        }
+    }
+
+    char hdrPath[1024];
+    snprintf(hdrPath, sizeof(hdrPath), "%s/vex_gpu_shaders.h", outDir);
+    FILE *hdr = fopen(hdrPath, "wb");
+    if (!hdr) {
+        fprintf(stderr, "vexc: cannot create '%s': %s\n", hdrPath, strerror(errno));
+        return false;
+    }
+    fputs("#ifndef VEX_GPU_SHADERS_H\n#define VEX_GPU_SHADERS_H\n\n", hdr);
+
+    if (entries.count > 0u) {
+        char shaderDir[1024];
+        snprintf(shaderDir, sizeof(shaderDir), "%s/shaders", outDir);
+        if (!isSoftwareOnly) {
+            VexGpu_mkdirIfNeeded(shaderDir);
+        }
+        for (bytes i = 0u; i < entries.count; i++) {
+            readonly VexFile *cls = entries.items[i].cls;
+            readonly VexMethod *meth = entries.items[i].meth;
+            char sym[256];
+            snprintf(sym, sizeof(sym), "%.*s_%.*s",
+                     (i32) (*cls).className.len, (*cls).className.data,
+                     (i32) (*meth).name.len, (*meth).name.data);
+
+            char metalPath[1024];
+            char compPath[1024];
+            char spvPath[1024];
+            snprintf(metalPath, sizeof(metalPath), "%s/%s.metal", shaderDir, sym);
+            snprintf(compPath, sizeof(compPath), "%s/%s.comp", shaderDir, sym);
+            snprintf(spvPath, sizeof(spvPath), "%s/%s.spv", shaderDir, sym);
+
+            if (isSoftwareOnly) {
+                fprintf(hdr, "static const char vex_gpu_msl_%s[] = \"\";\n", sym);
+                fprintf(hdr, "static const char vex_gpu_spv_%s[] = \"\";\n\n", sym);
+                continue;
+            }
+
+            VexGpuBuf mslBuf;
+            VexGpuBuf glslBuf;
+            memset(&mslBuf, 0, sizeof(VexGpuBuf));
+            memset(&glslBuf, 0, sizeof(VexGpuBuf));
+
+            VexGpu_emitShader(ov, arena, cls, meth, VEX_GPU_METAL, &mslBuf);
+            VexGpu_emitShader(ov, arena, cls, meth, VEX_GPU_GLSL, &glslBuf);
+
+            bool ok = VexGpu_writeFile(metalPath, mslBuf.data, mslBuf.len) &&
+                      VexGpu_writeFile(compPath, glslBuf.data, glslBuf.len) &&
+                      VexGpu_compileSpirv(compPath, spvPath);
+
+            fprintf(hdr, "static const char vex_gpu_msl_%s[] = ", sym);
+            VexGpu_writeCStringLiteral(hdr, mslBuf.data ? mslBuf.data : "", mslBuf.len);
+            fputs(";\n", hdr);
+            fprintf(hdr, "static const char vex_gpu_spv_%s[] = \"%s\";\n\n", sym, spvPath);
+
+            free(mslBuf.data);
+            free(glslBuf.data);
+            if (!ok) {
+                fclose(hdr);
+                return false;
+            }
+        }
+    }
+
+    fputs("#endif\n", hdr);
+    fclose(hdr);
+    return true;
+}

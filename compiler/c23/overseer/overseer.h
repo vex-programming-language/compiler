@@ -1,7 +1,7 @@
 #ifndef VEX_OVERSEER_H
 #define VEX_OVERSEER_H
 
-#include "vex_ast.h"
+#include "ast/ast.h"
 
 /**
  * Resolved static type metadata for an AST expression or declaration.
@@ -145,5 +145,52 @@ readonly VexExprMeta *vex_overseer_lookup_expr(readonly VexOverseer *ov, readonl
  * @return true if the method is live
  */
 bool vex_overseer_is_method_live(readonly VexOverseer *ov, bytes fileIdx, bytes methIdx);
+
+/**
+ * Checks whether a type name is declared as a `#primitive` in `core.primitive.Primitive`.
+ * @param ov   populated overseer state
+ * @param name candidate primitive type name
+ * @return true when declared in the parsed `Primitive.vex` registry
+ */
+bool vex_overseer_is_primitive_type(readonly VexOverseer *ov, VexStr name);
+
+/**
+ * Resolves an annotation declaration by reflecting `core.primitive.Annotation`,
+ * the current class, and imported classes in the parsed AST.
+ * @param ov           populated overseer state
+ * @param ctxFile      file where the annotation is used
+ * @param ownerName    optional explicit owner class name (empty when unqualified)
+ * @param annotName    annotation identifier without leading '#'
+ * @param outOwner     optional output receiving the declaring class
+ * @param outAmbiguous optional output set to true when multiple imports match
+ * @return matching VexAnnotationItem pointer or nullptr
+ */
+readonly VexAnnotationItem *vex_overseer_find_annotation(readonly VexOverseer *ov,
+                                                         readonly VexFile *ctxFile,
+                                                         VexStr ownerName,
+                                                         VexStr annotName,
+                                                         readonly VexFile **outOwner,
+                                                         bool *outAmbiguous);
+
+/**
+ * Checks whether a type name resolves to a declared primitive in `Primitive.vex`,
+ * a loaded class or `#primitive` wrapper alias, an enum, a builtin runtime class,
+ * or an in-scope generic parameter of `ctxFile`.
+ * @param ov      populated overseer state
+ * @param ctxFile enclosing class file for generic parameter lookup (may be nullptr)
+ * @param name    type name to resolve
+ * @return true when the type is known
+ */
+bool vex_overseer_is_known_type(readonly VexOverseer *ov, readonly VexFile *ctxFile, VexStr name);
+
+
+typedef struct VexOverseerReach {
+    bool            **marked;
+    bool            **scanned;
+    readonly VexFile *files;
+    bytes             fileCount;
+    bool              changed;
+} VexOverseerReach;
+
 
 #endif

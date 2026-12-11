@@ -183,3 +183,4 @@ lint.doc.example_missing
 lint.doc.javadoc_empty
 lint.doc.param_mismatch
 runtime.trap.utf8_bound.codepoint_split
+compiler.err.type.unknown_type

@@ -1,40 +1,21 @@
-#include "vex_overseer.h"
+#include "overseer/overseer.h"
+#include "instance/instance.h"
 
 #include <ctype.h>
 
 static bool VexOverseer_isReservedPrimitive(VexStr name)
 {
-    static const char *const prims[] = {
-        "i8", "i16", "i32", "i64", "i128",
-        "u8", "u16", "u32", "u64", "u128", "bytes",
-        "b16", "f16", "f32", "f64",
-        "bool", "utf8", "string", "any", "enum",
-        "vec2f", "vec3f", "vec4f", "vec2d", "vec3d", "vec4d",
-        "vec2i", "vec3i", "vec4i", "vec2u", "vec3u", "vec4u",
-        "mat2f", "mat3f", "mat4f", "mat2d", "mat3d", "mat4d"
-    };
-    for (bytes i = 0u; i < sizeof(prims) / sizeof(prims[0]); i++) {
-        if (VexStr_equalsC(name, prims[i])) {
-            return true;
-        }
-    }
-    return false;
+    return Primitive_find(name) != nullptr || VexStr_equalsC(name, "enum");
 }
 
 static bool VexOverseer_isIntType(VexStr ty)
 {
-    return VexStr_equalsC(ty, "i8") || VexStr_equalsC(ty, "i16") ||
-           VexStr_equalsC(ty, "i32") || VexStr_equalsC(ty, "i64") ||
-           VexStr_equalsC(ty, "i128") ||
-           VexStr_equalsC(ty, "u8") || VexStr_equalsC(ty, "u16") ||
-           VexStr_equalsC(ty, "u32") || VexStr_equalsC(ty, "u64") ||
-           VexStr_equalsC(ty, "u128") || VexStr_equalsC(ty, "bytes");
+    return vex_prim_is_int(ty);
 }
 
 static bool VexOverseer_isFloatType(VexStr ty)
 {
-    return VexStr_equalsC(ty, "b16") || VexStr_equalsC(ty, "f16") ||
-           VexStr_equalsC(ty, "f32") || VexStr_equalsC(ty, "f64");
+    return vex_prim_is_float(ty);
 }
 
 static bool VexOverseer_isScalarAtomicType(VexStr ty, bool isSlice)
@@ -46,25 +27,153 @@ static bool VexOverseer_isScalarAtomicType(VexStr ty, bool isSlice)
            VexStr_equalsC(ty, "bool") || VexStr_equalsC(ty, "utf8");
 }
 
-static bool VexOverseer_isBuiltinAnnot(VexStr name)
+bool vex_overseer_is_primitive_type(readonly VexOverseer *ov, VexStr name)
 {
-    return VexStr_equalsC(name, "override") ||
-           VexStr_equalsC(name, "intention") ||
-           VexStr_equalsC(name, "overload") ||
-           VexStr_equalsC(name, "notnull") ||
-           VexStr_equalsC(name, "hotcode") ||
-           VexStr_equalsC(name, "packed") ||
-           VexStr_equalsC(name, "inline") ||
-           VexStr_equalsC(name, "final") ||
-           VexStr_equalsC(name, "intrinsic") ||
-           VexStr_equalsC(name, "getter") ||
-           VexStr_equalsC(name, "setter") ||
-           VexStr_equalsC(name, "primitive") ||
-           VexStr_equalsC(name, "sealed") ||
-           VexStr_equalsC(name, "discrete") ||
-           VexStr_equalsC(name, "handle") ||
-           VexStr_equalsC(name, "scalar") ||
-           VexStr_equalsC(name, "pragma");
+    if (!ov || name.len == 0u) {
+        return false;
+    }
+    readonly VexFile *primCls = vex_overseer_find_class(ov, VexStr_fromC("Primitive"));
+    if (!primCls) {
+        return false;
+    }
+    for (bytes i = 0u; i < (*primCls).primitiveDeclCount; i++) {
+        if (VexStr_equals((*primCls).primitiveDecls[i], name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool vex_overseer_is_known_type(readonly VexOverseer *ov, readonly VexFile *ctxFile, VexStr name)
+{
+    if (!ov || name.len == 0u) {
+        return false;
+    }
+    if (name.len >= 2u && name.data[name.len - 2u] == '[' && name.data[name.len - 1u] == ']') {
+        name.len = name.len - 2u;
+    }
+    if (vex_overseer_is_primitive_type(ov, name)) {
+        return true;
+    }
+    if (vex_overseer_find_class(ov, name) != nullptr || vex_overseer_find_enum(ov, name) != nullptr) {
+        return true;
+    }
+    for (bytes i = 0u; i < (*ov).fileCount; i++) {
+        if ((*ov).files[i].isPrimitive && (*ov).files[i].primitiveAlias.len > 0u &&
+            VexStr_equals((*ov).files[i].primitiveAlias, name)) {
+            return true;
+        }
+    }
+    if (VexStr_equalsC(name, "Class") || VexStr_equalsC(name, "Console") ||
+        VexStr_equalsC(name, "System") || VexStr_equalsC(name, "Range") ||
+        VexStr_equalsC(name, "Object") || VexStr_equalsC(name, "Enum") ||
+        VexStr_equalsC(name, "ObjC") || VexStr_equalsC(name, "String") ||
+        VexStr_equalsC(name, "Iterable") || VexStr_equalsC(name, "Annotation")) {
+        return true;
+    }
+    if (ctxFile) {
+        for (bytes g = 0u; g < (*ctxFile).genericParamCount; g++) {
+            if (VexStr_equals((*ctxFile).genericParams[g], name)) {
+                return true;
+            }
+        }
+        if ((*ctxFile).outerClassName.len > 0u) {
+            readonly VexFile *outer = vex_overseer_find_class(ov, (*ctxFile).outerClassName);
+            if (outer) {
+                for (bytes g = 0u; g < (*outer).genericParamCount; g++) {
+                    if (VexStr_equals((*outer).genericParams[g], name)) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
+readonly VexAnnotationItem *vex_overseer_find_annotation(readonly VexOverseer *ov,
+                                                         readonly VexFile *ctxFile,
+                                                         VexStr ownerName,
+                                                         VexStr annotName,
+                                                         readonly VexFile **outOwner,
+                                                         bool *outAmbiguous)
+{
+    if (outOwner) {
+        *outOwner = nullptr;
+    }
+    if (outAmbiguous) {
+        *outAmbiguous = false;
+    }
+    if (!ov || annotName.len == 0u) {
+        return nullptr;
+    }
+    if (ownerName.len > 0u) {
+        readonly VexFile *owner = vex_overseer_find_class(ov, ownerName);
+        if (!owner) {
+            return nullptr;
+        }
+        for (bytes k = 0u; k < (*owner).annotationCount; k++) {
+            if (VexStr_equals((*owner).annotations[k].name, annotName)) {
+                if (outOwner) {
+                    *outOwner = owner;
+                }
+                return &(*owner).annotations[k];
+            }
+        }
+        return nullptr;
+    }
+
+    u32 matches = 0u;
+    readonly VexAnnotationItem *found = nullptr;
+    readonly VexFile *foundOwner = nullptr;
+
+    if (ctxFile) {
+        for (bytes k = 0u; k < (*ctxFile).annotationCount; k++) {
+            if (VexStr_equals((*ctxFile).annotations[k].name, annotName)) {
+                matches = matches + 1u;
+                found = &(*ctxFile).annotations[k];
+                foundOwner = ctxFile;
+            }
+        }
+        for (bytes imp = 0u; imp < (*ctxFile).importCount; imp++) {
+            readonly VexFile *ic = vex_overseer_find_class(ov, (*ctxFile).imports[imp].className);
+            if (!ic || ic == ctxFile) {
+                continue;
+            }
+            for (bytes k = 0u; k < (*ic).annotationCount; k++) {
+                if (VexStr_equals((*ic).annotations[k].name, annotName)) {
+                    matches = matches + 1u;
+                    found = &(*ic).annotations[k];
+                    foundOwner = ic;
+                }
+            }
+        }
+    }
+
+    if (matches == 0u) {
+        readonly VexFile *annotCls = vex_overseer_find_class(ov, VexStr_fromC("Annotation"));
+        if (annotCls) {
+            for (bytes k = 0u; k < (*annotCls).annotationCount; k++) {
+                if (VexStr_equals((*annotCls).annotations[k].name, annotName)) {
+                    found = &(*annotCls).annotations[k];
+                    foundOwner = annotCls;
+                    matches = 1u;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (matches > 1u) {
+        if (outAmbiguous) {
+            *outAmbiguous = true;
+        }
+        return nullptr;
+    }
+    if (outOwner) {
+        *outOwner = foundOwner;
+    }
+    return found;
 }
 
 
@@ -107,6 +216,33 @@ static bool VexOverseer_isScalarGenericArg(readonly VexOverseer *ov, readonly Ve
             }
         }
     }
+    readonly VexFile *ac = vex_overseer_find_class(ov, arg);
+    if (ac && (*ac).isScalar) {
+        return true;
+    }
+    return false;
+}
+
+static bool VexOverseer_scalarHasCycle(readonly VexOverseer *ov, readonly VexFile *target,
+                                       readonly VexFile *cur, bytes depth)
+{
+    if (!cur || !(*cur).isScalar || depth > 64u) {
+        return false;
+    }
+    if (cur == target) {
+        return true;
+    }
+    for (bytes i = 0u; i < (*cur).fieldCount; i++) {
+        if ((*cur).fields[i].isSlice || (*cur).fields[i].isFnField) {
+            continue;
+        }
+        readonly VexFile *fcls = vex_overseer_find_class(ov, (*cur).fields[i].typeName);
+        if (fcls && (*fcls).isScalar) {
+            if (VexOverseer_scalarHasCycle(ov, target, fcls, depth + 1u)) {
+                return true;
+            }
+        }
+    }
     return false;
 }
 
@@ -132,6 +268,10 @@ static bool VexOverseer_isPrimitiveGenericArg(readonly VexOverseer *ov, readonly
                         (*ownerFile).genericParamBounds[g] == VEX_GBOUND_PRIMITIVE);
             }
         }
+    }
+    readonly VexFile *ac = vex_overseer_find_class(ov, arg);
+    if (ac && (*ac).isScalar) {
+        return true;
     }
     return false;
 }
@@ -160,7 +300,7 @@ static bool VexOverseer_isHandleGenericArg(readonly VexOverseer *ov, readonly Ve
     }
     readonly VexFile *ac = vex_overseer_find_class(ov, arg);
     if (ac) {
-        return !(*ac).isPrimitive;
+        return !(*ac).isPrimitive && !(*ac).isScalar;
     }
     return false;
 }
@@ -569,58 +709,40 @@ static fn VexOverseer_checkAnnotUses(readonly VexOverseer *ov, readonly VexFile 
 {
     for (bytes a = 0u; a < annotCount; a++) {
         VexAnnotUse use = annots[a];
-        if (use.owner.len > 0u) {
-            readonly VexFile *owner = vex_overseer_find_class(ov, use.owner);
-            readonly VexAnnotationItem *matchedItem = nullptr;
-            if (owner) {
-                for (bytes k = 0u; k < (*owner).annotationCount; k++) {
-                    if (VexStr_equals((*owner).annotations[k].name, use.name)) {
-                        matchedItem = &(*owner).annotations[k];
-                        break;
-                    }
-                }
-            }
-            if (!matchedItem) {
-                vex_err_annot_unknown_annotation((*f).filename, (u32)(use.line), VexStr_fromParts(use.owner.data, (bytes)((i32) use.owner.len)), VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)));
-                *ok = false;
-            } else if (use.argCount != (*matchedItem).paramCount) {
-                vex_err_annot_arg_invalid_argument((*f).filename, (u32)(use.line), 1u);
-                *ok = false;
-            }
-            continue;
-        }
-        if (VexOverseer_isBuiltinAnnot(use.name)) {
-            if ((VexStr_equalsC(use.name, "primitive") || VexStr_equalsC(use.name, "intrinsic")) &&
-                !((*f).packageName.len >= 5u && memcmp((*f).packageName.data, "core.", 5u) == 0)) {
-                vex_err_annot_vis_internal_annotation_only_permitted_inside((*f).filename, (u32)(use.line), VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)));
-                *ok = false;
-            }
-            continue;
-        }
-        u32 matches = 0u;
-        readonly VexAnnotationItem *singleItem = nullptr;
-        for (bytes imp = 0u; imp < (*f).importCount; imp++) {
-            readonly VexFile *ic = vex_overseer_find_class(ov, (*f).imports[imp].className);
-            if (!ic) {
-                continue;
-            }
-            for (bytes k = 0u; k < (*ic).annotationCount; k++) {
-                if (VexStr_equals((*ic).annotations[k].name, use.name)) {
-                    matches = matches + 1u;
-                    singleItem = &(*ic).annotations[k];
-                }
-            }
-        }
-        for (bytes k = 0u; k < (*f).annotationCount; k++) {
-            if (VexStr_equals((*f).annotations[k].name, use.name)) {
-                matches = matches + 1u;
-                singleItem = &(*f).annotations[k];
-            }
-        }
-        if (matches > 1u) {
-            vex_err_annot_ambiguous_across_imports_qualify_classname((*f).filename, (u32)(use.line), VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)), VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)));
+        readonly VexFile *declOwner = nullptr;
+        bool isAmbig = false;
+        readonly VexAnnotationItem *matchedItem = vex_overseer_find_annotation(
+            ov, f, use.owner, use.name, &declOwner, &isAmbig);
+        if (isAmbig) {
+            vex_err_annot_ambiguous_across_imports_qualify_classname(
+                (*f).filename, (u32)(use.line),
+                VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)),
+                VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)));
             *ok = false;
-        } else if (matches == 1u && singleItem && use.argCount != (*singleItem).paramCount) {
+            continue;
+        }
+        if (!matchedItem) {
+            VexStr errOwner = use.owner.len > 0u ? use.owner : VexStr_fromC("Annotation");
+            vex_err_annot_unknown_annotation(
+                (*f).filename, (u32)(use.line),
+                VexStr_fromParts(errOwner.data, (bytes)((i32) errOwner.len)),
+                VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)));
+            *ok = false;
+            continue;
+        }
+        if ((*matchedItem).isInternal &&
+            !((*f).packageName.len >= 5u && memcmp((*f).packageName.data, "core.", 5u) == 0)) {
+            vex_err_annot_vis_internal_annotation_only_permitted_inside(
+                (*f).filename, (u32)(use.line),
+                VexStr_fromParts(use.name.data, (bytes)((i32) use.name.len)));
+            *ok = false;
+        }
+        bool hasVar = (*matchedItem).paramCount > 0u &&
+                      (*matchedItem).params[(*matchedItem).paramCount - 1u].isVariadic;
+        bool badArity = hasVar
+                        ? (use.argCount < (*matchedItem).paramCount)
+                        : (use.argCount != (*matchedItem).paramCount);
+        if (badArity) {
             vex_err_annot_arg_invalid_argument((*f).filename, (u32)(use.line), 1u);
             *ok = false;
         }
@@ -653,13 +775,6 @@ static bool VexOverseer_methodSigsMatch(readonly VexMethod *sub, readonly VexMet
     return true;
 }
 
-typedef struct VexOverseerReach {
-    bool            **marked;
-    bool            **scanned;
-    readonly VexFile *files;
-    bytes             fileCount;
-    bool              changed;
-} VexOverseerReach;
 
 static bool VexOverseerReach_findFile(readonly VexOverseerReach *rt, VexStr name, bytes *outIdx)
 {
@@ -797,6 +912,10 @@ static fn VexOverseerReach_scanExpr(VexOverseerReach *rt, bytes curFi, readonly 
                             bytes tfi = 0u;
                             if (VexOverseerReach_findFile(rt, (*obj).as.lit, &tfi)) {
                                 VexOverseerReach_markByName(rt, tfi, fld);
+                                if (VexStr_equalsC((*obj).as.lit, "GpuCompute") &&
+                                    VexStr_equalsC(fld, "fromDiscrete")) {
+                                    VexOverseerReach_markByName(rt, tfi, VexStr_fromC("fromCompiled"));
+                                }
                             } else {
                                 VexOverseerReach_markNameEverywhere(rt, fld);
                             }
@@ -1142,6 +1261,18 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
             vex_err_primitive_primitive_class_cannot_inherit((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*f).parentName.data, (bytes)((i32) (*f).parentName.len)));
             ok = false;
         }
+        if ((*f).isScalar && (*f).isAbstract) {
+            vex_err_scalar_scalar_class_cannot_abstract((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
+            ok = false;
+        }
+        if ((*f).isScalar && (*f).parentName.len > 0u) {
+            vex_err_scalar_scalar_class_cannot_inherit((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*f).parentName.data, (bytes)((i32) (*f).parentName.len)));
+            ok = false;
+        }
+        if ((*f).isScalar && !(*f).hasStruct) {
+            vex_err_scalar_scalar_class_requires_struct((*f).filename, VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)));
+            ok = false;
+        }
 
         if ((*f).parentName.len > 0u) {
             parent = vex_overseer_find_class(ov, (*f).parentName);
@@ -1150,6 +1281,9 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                 ok = false;
             } else if ((*parent).isPrimitive) {
                 vex_err_primitive_cannot_inherit_primitive_class((*f).filename, VexStr_fromParts((*parent).className.data, (bytes)((i32) (*parent).className.len)));
+                ok = false;
+            } else if ((*parent).isScalar) {
+                vex_err_scalar_cannot_inherit_scalar_class((*f).filename, VexStr_fromParts((*parent).className.data, (bytes)((i32) (*parent).className.len)));
                 ok = false;
             } else if ((*parent).isFinal) {
                 vex_err_final_cannot_inherit_final_class((*f).filename, VexStr_fromParts((*parent).className.data, (bytes)((i32) (*parent).className.len)));
@@ -1259,8 +1393,33 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                 vex_err_primitive_primitive_class_cannot_contain_direct((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*f).fields[fi].name.data, (bytes)((i32) (*f).fields[fi].name.len)));
                 ok = false;
             }
+            if ((*f).isScalar) {
+                if ((*f).fields[fi].isFnField) {
+                    vex_err_scalar_scalar_class_field_fn_forbidden((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*f).fields[fi].name.data, (bytes)((i32) (*f).fields[fi].name.len)));
+                    ok = false;
+                } else if ((*f).fields[fi].isSlice) {
+                    vex_err_scalar_scalar_class_field_slice_forbidden((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*f).fields[fi].name.data, (bytes)((i32) (*f).fields[fi].name.len)), VexStr_fromParts((*f).fields[fi].typeName.data, (bytes)((i32) (*f).fields[fi].typeName.len)));
+                    ok = false;
+                } else if (!VexOverseer_isScalarGenericArg(ov, f, (*f).fields[fi].typeName)) {
+                    vex_err_scalar_scalar_class_field_non_scalar((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*f).fields[fi].name.data, (bytes)((i32) (*f).fields[fi].name.len)), VexStr_fromParts((*f).fields[fi].typeName.data, (bytes)((i32) (*f).fields[fi].typeName.len)));
+                    ok = false;
+                } else {
+                    readonly VexFile *fcls = vex_overseer_find_class(ov, (*f).fields[fi].typeName);
+                    if (fcls && (*fcls).isScalar && VexOverseer_scalarHasCycle(ov, f, fcls, 0u)) {
+                        vex_err_scalar_scalar_class_cyclic_field((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*f).className.data, (bytes)((i32) (*f).className.len)), VexStr_fromParts((*f).fields[fi].name.data, (bytes)((i32) (*f).fields[fi].name.len)));
+                        ok = false;
+                    }
+                }
+            }
             if (VexOverseer_isReservedPrimitive((*f).fields[fi].name)) {
                 vex_err_lex_004_field_shadows_reserved_primitive((*f).filename, (u32)((*f).fields[fi].line), VexStr_fromParts((*f).fields[fi].name.data, (bytes)((i32) (*f).fields[fi].name.len)));
+                ok = false;
+            }
+            VexOverseer_checkAnnotUses(ov, f, (*f).fields[fi].annots, (*f).fields[fi].annotCount, &ok);
+            if ((*f).fields[fi].typeName.len > 0u &&
+                !vex_overseer_is_known_type(ov, f, (*f).fields[fi].typeName)) {
+                vex_err_type_unknown_type((*f).filename, (u32)((*f).fields[fi].line),
+                                          VexStr_fromParts((*f).fields[fi].typeName.data, (bytes)((i32) (*f).fields[fi].typeName.len)));
                 ok = false;
             }
             if ((*f).fields[fi].isAtomic &&
@@ -1296,9 +1455,34 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
             }
         }
 
+        for (bytes mv = 0u; mv < (*f).modVarCount; mv++) {
+            if ((*f).modVars[mv].typeName.len > 0u &&
+                !vex_overseer_is_known_type(ov, f, (*f).modVars[mv].typeName)) {
+                vex_err_type_unknown_type((*f).filename, (u32)((*f).modVars[mv].line),
+                                          VexStr_fromParts((*f).modVars[mv].typeName.data, (bytes)((i32) (*f).modVars[mv].typeName.len)));
+                ok = false;
+            }
+        }
+
         for (bytes m = 0u; m < (*f).methodCount; m++) {
             readonly VexMethod *meth = &(*f).methods[m];
             VexOverseer_checkAnnotUses(ov, f, (*meth).annots, (*meth).annotCount, &ok);
+            if (!(*meth).isConstruct && !(*meth).isDeconstruct &&
+                (*meth).returnType.len > 0u &&
+                !vex_overseer_is_known_type(ov, f, (*meth).returnType)) {
+                vex_err_type_unknown_type((*f).filename, (u32)((*meth).line),
+                                          VexStr_fromParts((*meth).returnType.data, (bytes)((i32) (*meth).returnType.len)));
+                ok = false;
+            }
+            for (bytes mp = 0u; mp < (*meth).paramCount; mp++) {
+                if (!(*meth).params[mp].isSelf && !(*meth).params[mp].isFnParam &&
+                    (*meth).params[mp].typeName.len > 0u &&
+                    !vex_overseer_is_known_type(ov, f, (*meth).params[mp].typeName)) {
+                    vex_err_type_unknown_type((*f).filename, (u32)((*meth).params[mp].line),
+                                              VexStr_fromParts((*meth).params[mp].typeName.data, (bytes)((i32) (*meth).params[mp].typeName.len)));
+                    ok = false;
+                }
+            }
             if ((*meth).isIntrinsic && ((*meth).isAbstract || (*meth).isGetter || (*meth).isSetter)) {
                 vex_err_intrinsic_intrinsic_cannot_combined_abstract_getter((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)));
                 ok = false;
@@ -1390,10 +1574,11 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
                 }
             }
             if (!(*meth).isIntrinsic && !(*meth).isAbstract && (*meth).isOverride) {
-                if (!parent) {
+                bool isCloseableContract = (*f).isCloseable && VexStr_equalsC((*meth).name, "close");
+                if (!parent && !isCloseableContract) {
                     vex_err_override_override_without_parent_class((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)));
                     ok = false;
-                } else {
+                } else if (parent) {
                     readonly VexMethod *pm = vex_overseer_find_method_ancestors(ov, parent, (*meth).name, nullptr);
                     if (!pm) {
                         vex_err_override_override_not_found_parent_class((*f).filename, (u32)((*meth).line), VexStr_fromParts((*meth).name.data, (bytes)((i32) (*meth).name.len)), VexStr_fromParts((*parent).className.data, (bytes)((i32) (*parent).className.len)));

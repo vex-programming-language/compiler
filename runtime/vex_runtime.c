@@ -7,6 +7,7 @@
 #include <process.h>
 #define VEX_STDERR_FD 2
 #else
+#include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <signal.h>
@@ -1067,6 +1068,49 @@ fn vex_console_warn_prefix(string file, u32 line)
     fprintf(stderr, "\x1b[1;33m[VEX WARN %s:%u]\x1b[0m ", file ? file : "?", line);
 }
 
+VexColor vex_color_from_rgba8(u32 hex)
+{
+    VexColor c;
+    c.r = (f32)((hex >> 24u) & 0xFFu) / 255.0f;
+    c.g = (f32)((hex >> 16u) & 0xFFu) / 255.0f;
+    c.b = (f32)((hex >> 8u) & 0xFFu) / 255.0f;
+    c.a = (f32)(hex & 0xFFu) / 255.0f;
+    return c;
+}
+
+static u8 vex_color_clamp_u8(f32 ch)
+{
+    if (ch <= 0.0f) {
+        return (u8) 0u;
+    }
+    if (ch >= 1.0f) {
+        return (u8) 255u;
+    }
+    return (u8)(ch * 255.0f + 0.5f);
+}
+
+u32 vex_rgba8_from_color(VexColor c)
+{
+    u32 r = (u32) vex_color_clamp_u8(c.r);
+    u32 g = (u32) vex_color_clamp_u8(c.g);
+    u32 b = (u32) vex_color_clamp_u8(c.b);
+    u32 a = (u32) vex_color_clamp_u8(c.a);
+    return (r << 24u) | (g << 16u) | (b << 8u) | a;
+}
+
+fn vex_print_color_stream(FILE *out, VexColor c)
+{
+    fprintf(out, "color(%g, %g, %g, %g)", (f64) c.r, (f64) c.g, (f64) c.b, (f64) c.a);
+}
+
+string vex_string_parse_color(VexArena *arena, VexColor c)
+{
+    char tmp[160];
+    int n = snprintf(tmp, sizeof(tmp), "color(%g, %g, %g, %g)",
+                     (f64) c.r, (f64) c.g, (f64) c.b, (f64) c.a);
+    return vex_string_copy_cstr(arena, tmp, n > 0 ? (bytes) n : 0u);
+}
+
 string vex_sys_os_name(void)
 {
 #if defined(__APPLE__)
@@ -1150,3 +1194,193 @@ i64 vex_sys_time_nanos(void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (i64) ts.tv_sec * 1000000000LL + (i64) ts.tv_nsec;
 }
+
+#define VEX_PAR_MAX_LANES 64u
+#define VEX_PAR_DEFAULT_LANES 4u
+#define VEX_PAR_INLINE_THRESHOLD 1024u
+
+static _Atomic u32 g_vexParConfiguredLanes = 0u;
+
+static u32 VexPar_resolveLanes(void)
+{
+    u32 cfg = atomic_load_explicit(&g_vexParConfiguredLanes, memory_order_relaxed);
+    if (cfg > 0u) {
+        return cfg > VEX_PAR_MAX_LANES ? VEX_PAR_MAX_LANES : cfg;
+    }
+    u32 cores = vex_sys_cpu_count();
+    if (cores == 0u) {
+        return 1u;
+    }
+    return cores < VEX_PAR_DEFAULT_LANES ? cores : VEX_PAR_DEFAULT_LANES;
+}
+
+void vex_parallel_set_cpu_lanes(u32 lanes)
+{
+    if (lanes > VEX_PAR_MAX_LANES) {
+        lanes = VEX_PAR_MAX_LANES;
+    }
+    atomic_store_explicit(&g_vexParConfiguredLanes, lanes, memory_order_release);
+}
+
+u32 vex_parallel_cpu_lanes(void)
+{
+    return VexPar_resolveLanes();
+}
+
+#if defined(_WIN32)
+
+void vex_parallel_dispatch(u32 total, VexParallelChunkFn fnPtr, void *ud)
+{
+    if (!fnPtr || total == 0u) {
+        return;
+    }
+    fnPtr(0u, total, ud);
+}
+
+#else
+
+struct VexParPool {
+    pthread_mutex_t    dispatchMu;
+    pthread_mutex_t    mu;
+    pthread_cond_t     workCond;
+    pthread_cond_t     doneCond;
+    pthread_t          workers[VEX_PAR_MAX_LANES];
+    u32                spawnedWorkers;
+    u32                activeWorkers;
+    u32                activeLanes;
+    u64                generation;
+    VexParallelChunkFn jobFn;
+    void              *jobUd;
+    u32                jobTotal;
+    u32                jobChunk;
+    _Atomic u32        nextGid;
+};
+
+static struct VexParPool g_vexParPool = {
+    .dispatchMu = PTHREAD_MUTEX_INITIALIZER,
+    .mu = PTHREAD_MUTEX_INITIALIZER,
+    .workCond = PTHREAD_COND_INITIALIZER,
+    .doneCond = PTHREAD_COND_INITIALIZER,
+    .spawnedWorkers = 0u,
+    .activeWorkers = 0u,
+    .activeLanes = 0u,
+    .generation = 0u,
+    .jobFn = nullptr,
+    .jobUd = nullptr,
+    .jobTotal = 0u,
+    .jobChunk = 256u,
+    .nextGid = 0u
+};
+
+static _Thread_local bool g_vexInParallelWorker = false;
+
+static void VexPar_drainChunks(VexParallelChunkFn fnPtr, void *ud, u32 total, u32 chunk)
+{
+    for (;;) {
+        u32 start = atomic_fetch_add_explicit(&g_vexParPool.nextGid, chunk, memory_order_relaxed);
+        if (start >= total) {
+            break;
+        }
+        u32 rem = total - start;
+        u32 end = rem > chunk ? (start + chunk) : total;
+        fnPtr(start, end, ud);
+    }
+}
+
+static void *VexPar_workerMain(void *arg)
+{
+    u32 workerId = (u32)(uintptr_t) arg;
+    g_vexInParallelWorker = true;
+    u64 seenGen = 0u;
+    for (;;) {
+        pthread_mutex_lock(&g_vexParPool.mu);
+        while (g_vexParPool.generation == seenGen || workerId >= g_vexParPool.activeLanes) {
+            if (g_vexParPool.generation != seenGen && workerId >= g_vexParPool.activeLanes) {
+                seenGen = g_vexParPool.generation;
+            }
+            pthread_cond_wait(&g_vexParPool.workCond, &g_vexParPool.mu);
+        }
+        seenGen = g_vexParPool.generation;
+        VexParallelChunkFn fnPtr = g_vexParPool.jobFn;
+        void *ud = g_vexParPool.jobUd;
+        u32 total = g_vexParPool.jobTotal;
+        u32 chunk = g_vexParPool.jobChunk;
+        pthread_mutex_unlock(&g_vexParPool.mu);
+
+        VexPar_drainChunks(fnPtr, ud, total, chunk);
+
+        pthread_mutex_lock(&g_vexParPool.mu);
+        g_vexParPool.activeWorkers = g_vexParPool.activeWorkers - 1u;
+        if (g_vexParPool.activeWorkers == 0u) {
+            pthread_cond_signal(&g_vexParPool.doneCond);
+        }
+        pthread_mutex_unlock(&g_vexParPool.mu);
+    }
+    return nullptr;
+}
+
+void vex_parallel_dispatch(u32 total, VexParallelChunkFn fnPtr, void *ud)
+{
+    if (!fnPtr || total == 0u) {
+        return;
+    }
+    u32 lanes = VexPar_resolveLanes();
+    if (lanes <= 1u || total < VEX_PAR_INLINE_THRESHOLD || g_vexInParallelWorker) {
+        fnPtr(0u, total, ud);
+        return;
+    }
+
+    pthread_mutex_lock(&g_vexParPool.dispatchMu);
+
+    u32 neededWorkers = lanes - 1u;
+    while (g_vexParPool.spawnedWorkers < neededWorkers) {
+        u32 id = g_vexParPool.spawnedWorkers + 1u;
+        if (pthread_create(&g_vexParPool.workers[g_vexParPool.spawnedWorkers], nullptr,
+                           VexPar_workerMain, (void*)(uintptr_t) id) != 0) {
+            break;
+        }
+        g_vexParPool.spawnedWorkers = g_vexParPool.spawnedWorkers + 1u;
+    }
+
+    u32 usableWorkers = g_vexParPool.spawnedWorkers < neededWorkers
+        ? g_vexParPool.spawnedWorkers : neededWorkers;
+    if (usableWorkers == 0u) {
+        pthread_mutex_unlock(&g_vexParPool.dispatchMu);
+        fnPtr(0u, total, ud);
+        return;
+    }
+
+    u32 activeLanes = usableWorkers + 1u;
+    u32 chunk = total / (activeLanes * 16u);
+    if (chunk < 64u) {
+        chunk = 64u;
+    } else if (chunk > 2048u) {
+        chunk = 2048u;
+    }
+
+    pthread_mutex_lock(&g_vexParPool.mu);
+    g_vexParPool.jobFn = fnPtr;
+    g_vexParPool.jobUd = ud;
+    g_vexParPool.jobTotal = total;
+    g_vexParPool.jobChunk = chunk;
+    g_vexParPool.activeLanes = activeLanes;
+    g_vexParPool.activeWorkers = usableWorkers;
+    atomic_store_explicit(&g_vexParPool.nextGid, 0u, memory_order_relaxed);
+    g_vexParPool.generation = g_vexParPool.generation + 1u;
+    pthread_cond_broadcast(&g_vexParPool.workCond);
+    pthread_mutex_unlock(&g_vexParPool.mu);
+
+    g_vexInParallelWorker = true;
+    VexPar_drainChunks(fnPtr, ud, total, chunk);
+    g_vexInParallelWorker = false;
+
+    pthread_mutex_lock(&g_vexParPool.mu);
+    while (g_vexParPool.activeWorkers > 0u) {
+        pthread_cond_wait(&g_vexParPool.doneCond, &g_vexParPool.mu);
+    }
+    pthread_mutex_unlock(&g_vexParPool.mu);
+
+    pthread_mutex_unlock(&g_vexParPool.dispatchMu);
+}
+
+#endif

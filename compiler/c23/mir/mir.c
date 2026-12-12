@@ -80,7 +80,7 @@ fn vex_mir_init(VexMirProgram *prog, VexCompilerArena *arena)
 }
 
 VexMirMethod *vex_mir_add_method(VexMirProgram *prog, readonly VexFile *file,
-                                 readonly VexMethod *method, VexCfg cfg, bool isAssert)
+                                 readonly VexMethod *method, VexCfg cfg)
 {
     if (!prog || !(*prog).arena) {
         return nullptr;
@@ -98,7 +98,6 @@ VexMirMethod *vex_mir_add_method(VexMirProgram *prog, readonly VexFile *file,
     (*mm).file = file;
     (*mm).method = method;
     (*mm).cfg = cfg;
-    (*mm).isAssert = isAssert;
     (*prog).methodCount = (*prog).methodCount + 1u;
     return mm;
 }

@@ -57,6 +57,9 @@ fn VexDoctor_initState(VexCompilerArena *arena, VexDocState *st, bytes slotCount
                          : nullptr;
     (*st).nonZeroMask = 0ULL;
     (*st).relCount = 0u;
+    (*st).sumRelCount = 0u;
+    (*st).scaleRelCount = 0u;
+    (*st).affineCount = 0u;
     (*st).reachable = false;
     for (bytes i = 0u; i < slotCount; i++) {
         (*st).live[i] = VEX_LIVENESS_UNINIT;
@@ -80,6 +83,18 @@ fn VexDoctor_copyState(VexDocState *dst, readonly VexDocState *src, bytes slotCo
     (*dst).relCount = (*src).relCount;
     if ((*src).relCount > 0u) {
         memcpy((*dst).rels, (*src).rels, (*src).relCount * sizeof(VexRelFact));
+    }
+    (*dst).sumRelCount = (*src).sumRelCount;
+    if ((*src).sumRelCount > 0u) {
+        memcpy((*dst).sumRels, (*src).sumRels, (*src).sumRelCount * sizeof(VexSumRelFact));
+    }
+    (*dst).scaleRelCount = (*src).scaleRelCount;
+    if ((*src).scaleRelCount > 0u) {
+        memcpy((*dst).scaleRels, (*src).scaleRels, (*src).scaleRelCount * sizeof(VexScaleRelFact));
+    }
+    (*dst).affineCount = (*src).affineCount;
+    if ((*src).affineCount > 0u) {
+        memcpy((*dst).affines, (*src).affines, (*src).affineCount * sizeof(VexAffineFact));
     }
     if (slotCount > 0u) {
         memcpy((*dst).live, (*src).live, slotCount * sizeof(VexLiveness));
@@ -115,16 +130,39 @@ static bool VexDoctor_joinInto(readonly VexDocMethodCtx *mc, VexDocState *dst,
     u32 outRel = 0u;
     for (u32 i = 0u; i < (*dst).relCount; i++) {
         bool found = false;
+        VexRelKind joinedKind = (*dst).rels[i].kind;
         for (u32 j = 0u; j < (*incoming).relCount; j++) {
             if ((*dst).rels[i].lhsSlot == (*incoming).rels[j].lhsSlot &&
                 (*dst).rels[i].rhsSlot == (*incoming).rels[j].rhsSlot &&
-                (*dst).rels[i].offset == (*incoming).rels[j].offset &&
-                (*dst).rels[i].kind == (*incoming).rels[j].kind) {
-                found = true;
-                break;
+                (*dst).rels[i].offset == (*incoming).rels[j].offset) {
+                VexRelKind dk = (*dst).rels[i].kind;
+                VexRelKind ik = (*incoming).rels[j].kind;
+                if (dk == ik) {
+                    found = true;
+                    joinedKind = dk;
+                    break;
+                }
+                bool dLen = (dk == VEX_REL_EQ_LEN || dk == VEX_REL_LT_LEN || dk == VEX_REL_LE_LEN);
+                bool iLen = (ik == VEX_REL_EQ_LEN || ik == VEX_REL_LT_LEN || ik == VEX_REL_LE_LEN);
+                if (dLen && iLen) {
+                    found = true;
+                    joinedKind = VEX_REL_LE_LEN;
+                    break;
+                }
+                bool dSlot = (dk == VEX_REL_LT_SLOT || dk == VEX_REL_LE_SLOT);
+                bool iSlot = (ik == VEX_REL_LT_SLOT || ik == VEX_REL_LE_SLOT);
+                if (dSlot && iSlot) {
+                    found = true;
+                    joinedKind = VEX_REL_LE_SLOT;
+                    break;
+                }
             }
         }
         if (found) {
+            if (joinedKind != (*dst).rels[i].kind) {
+                (*dst).rels[i].kind = joinedKind;
+                changed = true;
+            }
             if (outRel != i) {
                 (*dst).rels[outRel] = (*dst).rels[i];
             }
@@ -133,6 +171,82 @@ static bool VexDoctor_joinInto(readonly VexDocMethodCtx *mc, VexDocState *dst,
     }
     if (outRel != (*dst).relCount) {
         (*dst).relCount = outRel;
+        changed = true;
+    }
+    u32 outSumRel = 0u;
+    for (u32 i = 0u; i < (*dst).sumRelCount; i++) {
+        bool found = false;
+        for (u32 j = 0u; j < (*incoming).sumRelCount; j++) {
+            if ((*dst).sumRels[i].slotA == (*incoming).sumRels[j].slotA &&
+                (*dst).sumRels[i].slotB == (*incoming).sumRels[j].slotB &&
+                (*dst).sumRels[i].arrSlot == (*incoming).sumRels[j].arrSlot &&
+                (*dst).sumRels[i].offset == (*incoming).sumRels[j].offset &&
+                (*dst).sumRels[i].isLe == (*incoming).sumRels[j].isLe) {
+                found = true;
+                break;
+            }
+        }
+        if (found) {
+            if (outSumRel != i) {
+                (*dst).sumRels[outSumRel] = (*dst).sumRels[i];
+            }
+            outSumRel = outSumRel + 1u;
+        }
+    }
+    if (outSumRel != (*dst).sumRelCount) {
+        (*dst).sumRelCount = outSumRel;
+        changed = true;
+    }
+    u32 outScaleRel = 0u;
+    for (u32 i = 0u; i < (*dst).scaleRelCount; i++) {
+        bool found = false;
+        i64 minSc = (*dst).scaleRels[i].scale;
+        for (u32 j = 0u; j < (*incoming).scaleRelCount; j++) {
+            if ((*dst).scaleRels[i].dstArrSlot == (*incoming).scaleRels[j].dstArrSlot &&
+                (*dst).scaleRels[i].srcArrSlot == (*incoming).scaleRels[j].srcArrSlot) {
+                found = true;
+                if ((*incoming).scaleRels[j].scale < minSc) {
+                    minSc = (*incoming).scaleRels[j].scale;
+                }
+                break;
+            }
+        }
+        if (found) {
+            if (minSc != (*dst).scaleRels[i].scale) {
+                (*dst).scaleRels[i].scale = minSc;
+                changed = true;
+            }
+            if (outScaleRel != i) {
+                (*dst).scaleRels[outScaleRel] = (*dst).scaleRels[i];
+            }
+            outScaleRel = outScaleRel + 1u;
+        }
+    }
+    if (outScaleRel != (*dst).scaleRelCount) {
+        (*dst).scaleRelCount = outScaleRel;
+        changed = true;
+    }
+    u32 outAff = 0u;
+    for (u32 i = 0u; i < (*dst).affineCount; i++) {
+        bool found = false;
+        for (u32 j = 0u; j < (*incoming).affineCount; j++) {
+            if ((*dst).affines[i].slot == (*incoming).affines[j].slot &&
+                (*dst).affines[i].baseSlot == (*incoming).affines[j].baseSlot &&
+                (*dst).affines[i].scale == (*incoming).affines[j].scale &&
+                (*dst).affines[i].offset == (*incoming).affines[j].offset) {
+                found = true;
+                break;
+            }
+        }
+        if (found) {
+            if (outAff != i) {
+                (*dst).affines[outAff] = (*dst).affines[i];
+            }
+            outAff = outAff + 1u;
+        }
+    }
+    if (outAff != (*dst).affineCount) {
+        (*dst).affineCount = outAff;
         changed = true;
     }
     for (bytes i = 0u; i < slotCount; i++) {
@@ -204,7 +318,6 @@ static bool VexDoctor_analyzeMethod(readonly VexOverseer *ov, readonly VexFile *
     mc.file = f;
     mc.method = meth;
     mc.mir = mir;
-    mc.isAssert = (*f).isAssert || (*meth).isAssert;
 
     for (bytes p = 0u; p < (*meth).paramCount; p++) {
         if ((*meth).params[p].name.len > 0u) {
@@ -217,13 +330,40 @@ static bool VexDoctor_analyzeMethod(readonly VexOverseer *ov, readonly VexFile *
             bytes pidx = VexDoctor_addSlot(&mc, (*meth).params[p].name, pty, psl,
                                            false, (*meth).params[p].isNotNull, false);
             mc.slots[pidx].isParam = true;
+            if ((*meth).params[p].isNonZero) {
+                mc.slots[pidx].isNonZero = true;
+                if (!mc.slots[pidx].isInt) {
+                    fprintf(stderr,
+                            "%s:%u:1: error: [ANNOT] #nonzero is only valid on integer types (found '%.*s')\n",
+                            (*f).filename, (*meth).params[p].line,
+                            (i32) pty.len, pty.data ? pty.data : "");
+                    mc.hadError = true;
+                }
+            }
+            if ((*meth).params[p].isAbsolute) {
+                mc.slots[pidx].isAbsolute = true;
+                if (!mc.slots[pidx].isInt) {
+                    fprintf(stderr,
+                            "%s:%u:1: error: [ANNOT] #absolute is only valid on integer types (found '%.*s')\n",
+                            (*f).filename, (*meth).params[p].line,
+                            (i32) pty.len, pty.data ? pty.data : "");
+                    mc.hadError = true;
+                } else if (mc.slots[pidx].isUnsigned) {
+                    fprintf(stderr,
+                            "%s:%u:1: warning [W-ANNOT-001]: redundant #absolute on unsigned type '%.*s' (already non-negative)\n",
+                            (*f).filename, (*meth).params[p].line,
+                            (i32) pty.len, pty.data ? pty.data : "");
+                } else if (mc.slots[pidx].typeLo < 0LL) {
+                    mc.slots[pidx].typeLo = 0LL;
+                }
+            }
         }
     }
     VexDoctor_collectSlotsStmts(&mc, (*meth).body, (*meth).bodyCount);
 
     VexCfg cfg = VexDoctor_buildCfg((*ov).arena, (*meth).body, (*meth).bodyCount);
     if (mir) {
-        mc.mirMethod = vex_mir_add_method(mir, f, meth, cfg, mc.isAssert);
+        mc.mirMethod = vex_mir_add_method(mir, f, meth, cfg);
     }
     VexDocState *inStates = (VexDocState*) VexCompilerArena_alloc(
         (*ov).arena, cfg.blockCount * sizeof(VexDocState));
@@ -236,6 +376,15 @@ static bool VexDoctor_analyzeMethod(readonly VexOverseer *ov, readonly VexFile *
         if (mc.slots[s].isParam || mc.slots[s].isSelfField) {
             inStates[cfg.entryBlock].live[s] = VEX_LIVENESS_ALIVE;
             inStates[cfg.entryBlock].nullSt[s] = mc.slots[s].isMaybe ? VEX_NULL_MAYBE_NULL : VEX_NULL_NON_NULL;
+            if (mc.slots[s].isInt) {
+                if (mc.slots[s].isNonZero && s < 64u) {
+                    inStates[cfg.entryBlock].nonZeroMask |= VexDoctor_bitFor(s);
+                }
+                if (mc.slots[s].isAbsolute) {
+                    i64 lo = mc.slots[s].isNonZero ? 1LL : 0LL;
+                    inStates[cfg.entryBlock].ival[s] = VexDoctor_intervalRange(lo, mc.slots[s].typeHi);
+                }
+            }
         }
     }
 
@@ -257,22 +406,39 @@ static bool VexDoctor_analyzeMethod(readonly VexOverseer *ov, readonly VexFile *
             for (bytes si = 0u; si < (*blk).stmtCount; si++) {
                 VexDoctor_transferStmt(&mc, &work, (*blk).stmts[si], false);
             }
-            if ((*blk).stepExpr && (*(*blk).stepExpr).kind == VEX_EXPR_POSTFIX &&
-                (*(*blk).stepExpr).as.postfix.operand &&
-                (*(*(*blk).stepExpr).as.postfix.operand).kind == VEX_EXPR_IDENT) {
-                bytes idx = VexDoctor_findSlot(&mc, (*(*(*blk).stepExpr).as.postfix.operand).as.lit, false);
-                if (idx != (bytes) -1 && mc.slots[idx].isInt) {
-                    VexDoctor_invalidateSlot(&work, idx);
-                    if (work.ival[idx].hasRange) {
-                        if ((*(*blk).stepExpr).as.postfix.op == VEX_TOK_PLUS_PLUS && work.ival[idx].hi < LLONG_MAX) {
-                            work.ival[idx].lo = work.ival[idx].lo + 1LL;
-                            work.ival[idx].hi = work.ival[idx].hi + 1LL;
-                        } else if ((*(*blk).stepExpr).as.postfix.op == VEX_TOK_MINUS_MINUS && work.ival[idx].lo > LLONG_MIN) {
-                            work.ival[idx].lo = work.ival[idx].lo - 1LL;
-                            work.ival[idx].hi = work.ival[idx].hi - 1LL;
-                        }
-                        if (idx < 64u && (work.ival[idx].lo > 0LL || work.ival[idx].hi < 0LL)) {
-                            work.nonZeroMask |= VexDoctor_bitFor(idx);
+            if ((*blk).hasBranchCond && (*blk).branchCond) {
+                VexDoctor_markExprReads(&mc, &work, (*blk).branchCond, false);
+            }
+            if ((*blk).stepExpr) {
+                VexDoctor_markExprReads(&mc, &work, (*blk).stepExpr, false);
+            }
+            if ((*blk).stepExpr) {
+                readonly VexExpr *stepOp = nullptr;
+                VexTokenKind stepTok = VEX_TOK_EOF;
+                if ((*(*blk).stepExpr).kind == VEX_EXPR_POSTFIX) {
+                    stepOp = (*(*blk).stepExpr).as.postfix.operand;
+                    stepTok = (*(*blk).stepExpr).as.postfix.op;
+                } else if ((*(*blk).stepExpr).kind == VEX_EXPR_UNARY &&
+                           ((*(*blk).stepExpr).as.unary.op == VEX_TOK_PLUS_PLUS ||
+                            (*(*blk).stepExpr).as.unary.op == VEX_TOK_MINUS_MINUS)) {
+                    stepOp = (*(*blk).stepExpr).as.unary.operand;
+                    stepTok = (*(*blk).stepExpr).as.unary.op;
+                }
+                if (stepOp && (*stepOp).kind == VEX_EXPR_IDENT) {
+                    bytes idx = VexDoctor_findSlot(&mc, (*stepOp).as.lit, false);
+                    if (idx != (bytes) -1 && mc.slots[idx].isInt) {
+                        VexDoctor_invalidateSlot(&work, idx);
+                        if (work.ival[idx].hasRange) {
+                            if (stepTok == VEX_TOK_PLUS_PLUS && work.ival[idx].hi < LLONG_MAX) {
+                                work.ival[idx].lo = work.ival[idx].lo + 1LL;
+                                work.ival[idx].hi = work.ival[idx].hi + 1LL;
+                            } else if (stepTok == VEX_TOK_MINUS_MINUS && work.ival[idx].lo > LLONG_MIN) {
+                                work.ival[idx].lo = work.ival[idx].lo - 1LL;
+                                work.ival[idx].hi = work.ival[idx].hi - 1LL;
+                            }
+                            if (idx < 64u && (work.ival[idx].lo > 0LL || work.ival[idx].hi < 0LL)) {
+                                work.nonZeroMask |= VexDoctor_bitFor(idx);
+                            }
                         }
                     }
                 }
@@ -281,6 +447,11 @@ static bool VexDoctor_analyzeMethod(readonly VexOverseer *ov, readonly VexFile *
                 u32 tgt = (*blk).edges[ei].targetBlock;
                 bool isBackEdge = (*blk).edges[ei].kind == VEX_EDGE_CONTINUE;
                 VexDoctor_copyState(&edgeWork, &work, mc.slotCount);
+                if ((*blk).edgeCount > 1u) {
+                    for (bytes us = 0u; us < mc.slotCount; us++) {
+                        edgeWork.unreadStore[us] = 0u;
+                    }
+                }
                 if ((*blk).hasBranchCond) {
                     if (tgt == (*blk).trueTarget) {
                         VexDoctor_refineNullBranch(&mc, &edgeWork, (*blk).branchCond, true);
@@ -307,9 +478,11 @@ static bool VexDoctor_analyzeMethod(readonly VexOverseer *ov, readonly VexFile *
         }
         if ((*blk).hasBranchCond && (*blk).branchCond) {
             VexDoctor_checkExprUse(&mc, &work, (*blk).branchCond, true);
+            VexDoctor_markExprReads(&mc, &work, (*blk).branchCond, false);
         }
         if ((*blk).stepExpr) {
             VexDoctor_checkExprUse(&mc, &work, (*blk).stepExpr, true);
+            VexDoctor_markExprReads(&mc, &work, (*blk).stepExpr, false);
         }
         if ((*blk).edgeCount == 0u) {
             VexDoctor_checkLeaksAtExit(&mc, &work);
@@ -329,6 +502,8 @@ static bool VexDoctor_isHostOnlyPrimitive(VexStr name)
            VexStr_equalsC(name, "virtual") || VexStr_equalsC(name, "Virtual") ||
            VexStr_equalsC(name, "parallel") || VexStr_equalsC(name, "Parallel") ||
            VexStr_equalsC(name, "mail") || VexStr_equalsC(name, "Mail") ||
+           VexStr_equalsC(name, "secure") || VexStr_equalsC(name, "Secure") ||
+           VexStr_equalsC(name, "transient") || VexStr_equalsC(name, "Transient") ||
            VexStr_equalsC(name, "Annotation") || VexStr_equalsC(name, "Object") ||
            VexStr_equalsC(name, "String");
 }
@@ -392,56 +567,6 @@ static bool VexDoctor_isGpuIntrinsic(readonly VexFile *ownerCls, readonly VexMet
     return false;
 }
 
-static readonly VexMethod *VexDoctor_findMethodArity(readonly VexOverseer *ov,
-                                                     readonly VexFile *cls,
-                                                     VexStr name,
-                                                     bytes argCount,
-                                                     readonly VexFile **outOwner)
-{
-    readonly VexFile *cur = cls;
-    readonly VexMethod *fallback = nullptr;
-    readonly VexFile *fallbackOwner = nullptr;
-    for (u32 hop = 0u; cur && hop < 16u; hop++) {
-        for (bytes mi = 0u; mi < (*cur).methodCount; mi++) {
-            readonly VexMethod *m = &(*cur).methods[mi];
-            if ((*m).isConstruct || (*m).isDeconstruct) {
-                continue;
-            }
-            if (!VexStr_equals((*m).name, name)) {
-                continue;
-            }
-            bytes effParams = 0u;
-            bool hasVar = false;
-            for (bytes p = 0u; p < (*m).paramCount; p++) {
-                if ((*m).params[p].isSelf) {
-                    continue;
-                }
-                if ((*m).params[p].isVariadic) {
-                    hasVar = true;
-                }
-                effParams = effParams + 1u;
-            }
-            if (effParams == argCount || hasVar) {
-                if (outOwner) {
-                    *outOwner = cur;
-                }
-                return m;
-            }
-            if (!fallback) {
-                fallback = m;
-                fallbackOwner = cur;
-            }
-        }
-        if ((*cur).parentName.len == 0u) {
-            break;
-        }
-        cur = vex_overseer_find_class(ov, (*cur).parentName);
-    }
-    if (outOwner) {
-        *outOwner = fallbackOwner;
-    }
-    return fallback;
-}
 
 static bool VexDoctor_stmtsReachMethod(readonly VexOverseer *ov,
                                        readonly VexFile *curCls,
@@ -628,6 +753,115 @@ static readonly VexDocDiscreteVar *VexDoctor_findDiscreteVar(readonly VexDocDisc
     return nullptr;
 }
 
+static VexStr VexDoctor_inferDiscreteArgType(readonly VexDocDiscreteCtx *ctx, readonly VexExpr *arg)
+{
+    VexStr empty;
+    memset(&empty, 0, sizeof(VexStr));
+    if (!ctx || !arg) {
+        return empty;
+    }
+    readonly VexExprMeta *meta = vex_overseer_lookup_expr((*ctx).ov, arg);
+    if (meta && (*meta).type.isKnown && (*meta).type.name.len > 0u) {
+        return (*meta).type.name;
+    }
+    if ((*arg).kind == VEX_EXPR_IDENT) {
+        readonly VexDocDiscreteVar *dv = VexDoctor_findDiscreteVar(ctx, (*arg).as.lit);
+        if (dv && (*dv).typeName.len > 0u) {
+            return (*dv).typeName;
+        }
+    }
+    if ((*arg).kind == VEX_EXPR_CAST && (*arg).as.cast.typeName.len > 0u) {
+        return (*arg).as.cast.typeName;
+    }
+    if ((*arg).kind == VEX_EXPR_FLOAT && (*arg).as.lit.len > 0u) {
+        char last = (*arg).as.lit.data[(*arg).as.lit.len - 1u];
+        if (last == 'f' || last == 'F') {
+            return VexStr_fromC("f32");
+        }
+        if (last == 'd' || last == 'D') {
+            return VexStr_fromC("f64");
+        }
+    }
+    return empty;
+}
+
+static readonly VexMethod *VexDoctor_findMethodArity(readonly VexDocDiscreteCtx *ctx,
+                                                     readonly VexFile *cls,
+                                                     VexStr name,
+                                                     VexExpr *readonly *args,
+                                                     bytes argCount,
+                                                     readonly VexFile **outOwner)
+{
+    readonly VexFile *cur = cls;
+    readonly VexMethod *arityMatch = nullptr;
+    readonly VexFile *arityOwner = nullptr;
+    readonly VexMethod *fallback = nullptr;
+    readonly VexFile *fallbackOwner = nullptr;
+    for (u32 hop = 0u; cur && hop < 16u; hop++) {
+        for (bytes mi = 0u; mi < (*cur).methodCount; mi++) {
+            readonly VexMethod *m = &(*cur).methods[mi];
+            if ((*m).isConstruct || (*m).isDeconstruct) {
+                continue;
+            }
+            if (!VexStr_equals((*m).name, name)) {
+                continue;
+            }
+            bytes effParams = 0u;
+            bool hasVar = false;
+            bool allTypedMatch = true;
+            bool sawTypedArg = false;
+            for (bytes p = 0u; p < (*m).paramCount; p++) {
+                if ((*m).params[p].isSelf) {
+                    continue;
+                }
+                if ((*m).params[p].isVariadic) {
+                    hasVar = true;
+                }
+                if (args && effParams < argCount) {
+                    VexStr argTy = VexDoctor_inferDiscreteArgType(ctx, args[effParams]);
+                    if (argTy.len > 0u) {
+                        sawTypedArg = true;
+                        if (!VexStr_equals((*m).params[p].typeName, argTy)) {
+                            allTypedMatch = false;
+                        }
+                    }
+                }
+                effParams = effParams + 1u;
+            }
+            if (effParams == argCount || hasVar) {
+                if (sawTypedArg && allTypedMatch) {
+                    if (outOwner) {
+                        *outOwner = cur;
+                    }
+                    return m;
+                }
+                if (!arityMatch) {
+                    arityMatch = m;
+                    arityOwner = cur;
+                }
+            }
+            if (!fallback) {
+                fallback = m;
+                fallbackOwner = cur;
+            }
+        }
+        if ((*cur).parentName.len == 0u) {
+            break;
+        }
+        cur = vex_overseer_find_class((*ctx).ov, (*cur).parentName);
+    }
+    if (arityMatch) {
+        if (outOwner) {
+            *outOwner = arityOwner;
+        }
+        return arityMatch;
+    }
+    if (outOwner) {
+        *outOwner = fallbackOwner;
+    }
+    return fallback;
+}
+
 static fn VexDoctor_checkDiscreteStmts(VexDocDiscreteCtx *ctx, VexStmt *readonly *stmts, bytes count);
 
 static fn VexDoctor_checkDiscreteExpr(VexDocDiscreteCtx *ctx, readonly VexExpr *e)
@@ -729,7 +963,7 @@ static fn VexDoctor_checkDiscreteExpr(VexDocDiscreteCtx *ctx, readonly VexExpr *
                 if (!handled && cls && mname.len > 0u) {
                     readonly VexFile *ownerCls = nullptr;
                     readonly VexMethod *m = VexDoctor_findMethodArity(
-                        (*ctx).ov, cls, mname, (*e).as.call.argCount, &ownerCls);
+                        ctx, cls, mname, (*e).as.call.args, (*e).as.call.argCount, &ownerCls);
                     if (m && ownerCls) {
                         bool isGpuIntr = VexDoctor_isGpuIntrinsic(ownerCls, m);
                         if (m == (*ctx).method) {

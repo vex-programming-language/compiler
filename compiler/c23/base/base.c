@@ -172,6 +172,10 @@ readonly VexPrimMeta *vex_prim_find(VexStr name)
         { "bytes",  VEX_PRIM_INT | VEX_PRIM_UNSIGNED | VEX_PRIM_NON_NULLABLE | VEX_PRIM_RESERVED,  64u,  "ulong",  "uint"   },
         { "rgba8",  VEX_PRIM_COLOR | VEX_PRIM_NON_NULLABLE | VEX_PRIM_RESERVED,                    32u,  "uint",   "uint"   },
         { "color",  VEX_PRIM_COLOR | VEX_PRIM_NON_NULLABLE | VEX_PRIM_RESERVED,                    0u,   "float4", "vec4"   },
+        { "bit8",   VEX_PRIM_BITS | VEX_PRIM_NON_NULLABLE | VEX_PRIM_RESERVED,                     8u,   "uchar",  "uint"   },
+        { "bit16",  VEX_PRIM_BITS | VEX_PRIM_NON_NULLABLE | VEX_PRIM_RESERVED,                     16u,  "ushort", "uint"   },
+        { "bit32",  VEX_PRIM_BITS | VEX_PRIM_NON_NULLABLE | VEX_PRIM_RESERVED,                     32u,  "uint",   "uint"   },
+        { "bit64",  VEX_PRIM_BITS | VEX_PRIM_NON_NULLABLE | VEX_PRIM_RESERVED,                     64u,  "ulong",  "uint"   },
         { "b16",    VEX_PRIM_FLOAT | VEX_PRIM_NON_NULLABLE | VEX_PRIM_RESERVED,                    16u,  nullptr,  nullptr  },
         { "f16",    VEX_PRIM_FLOAT | VEX_PRIM_NON_NULLABLE | VEX_PRIM_RESERVED,                    16u,  nullptr,  nullptr  },
         { "f32",    VEX_PRIM_FLOAT | VEX_PRIM_NON_NULLABLE | VEX_PRIM_RESERVED,                    32u,  "float",  "float"  },
@@ -251,6 +255,11 @@ bool vex_prim_is_mat(VexStr name)
 bool vex_prim_is_non_nullable_scalar(VexStr name)
 {
     return vex_prim_has_flag(name, VEX_PRIM_NON_NULLABLE);
+}
+
+bool vex_prim_is_bits(VexStr name)
+{
+    return vex_prim_has_flag(name, VEX_PRIM_BITS);
 }
 
 u32 vex_prim_int_bit_width(VexStr name)

@@ -16,6 +16,7 @@ typedef struct VexParam VexParam;
 typedef struct VexAnnotUse {
     VexStr owner;
     VexStr name;
+    VexStr firstArg;
     bytes  argCount;
     bool   hasArgs;
     u32    line;
@@ -65,6 +66,7 @@ struct VexExpr {
     VexExprKind kind;
     u32         line;
     u32         col;
+    u8          parenDepth;
     union {
         VexStr lit;
         bool   boolVal;
@@ -151,6 +153,8 @@ typedef struct VexForInitVar {
     bool     isFinal;
     bool     isAtomic;
     bool     isNotNull;
+    bool     isNonZero;
+    bool     isAbsolute;
     VexStr   varName;
     VexExpr *init;
 } VexForInitVar;
@@ -203,6 +207,8 @@ struct VexStmt {
             bool     isSlice;
             bool     isFinal;
             bool     isAtomic;
+            bool     isNonZero;
+            bool     isAbsolute;
             bool     hasIntention;
             bool     isFnVar;
             bool     fnVariadic;
@@ -298,6 +304,8 @@ struct VexParam {
     bool         isVariadic;
     bool         isFnParam;
     bool         isNotNull;
+    bool         isNonZero;
+    bool         isAbsolute;
     bool         isHandle;
     VexStr       fnReturnType;
     VexStr      *fnParamTypes;
@@ -326,6 +334,8 @@ typedef struct VexField {
     bool         fnVariadic;
     bool         fnParamIsPack;
     bool         isNotNull;
+    bool         isNonZero;
+    bool         isAbsolute;
     VexStr       fnReturnType;
     VexStr      *fnParamTypes;
     bool        *fnParamSlices;
@@ -414,12 +424,13 @@ typedef struct VexMethod {
     bool         isFinal;
     bool         isOverride;
     bool         isIntrinsic;
+    bool         isExtern;
+    VexStr       externAlias;
     bool         isPrimitive;
     bool         isGetter;
     bool         isSetter;
     bool         isHotcode;
     bool         isDiscrete;
-    bool         isAssert;
     bool         isNotNull;
     bool         hasSelf;
     bool         isVariadic;
@@ -438,6 +449,10 @@ typedef struct VexMethod {
 typedef struct VexImport {
     VexStr path;
     VexStr className;
+    VexStr externAlias;
+    VexStr resolvedClassName;
+    bool   isExtern;
+    bool   isVexc;
     u32    line;
 } VexImport;
 
@@ -461,10 +476,12 @@ typedef struct VexFile {
     bool               isPrivate;
     bool               isHotcode;
     bool               isDiscrete;
-    bool               isAssert;
     bool               isPrimitive;
     bool               isScalar;
     bool               isCloseable;
+    bool               isFromVexc;
+    VexStr             vexcAlias;
+    VexStr             vexcSymbolPrefix;
     VexStr             primitiveAlias;
     VexStr            *primitiveDecls;
     bytes              primitiveDeclCount;

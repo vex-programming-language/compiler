@@ -55,10 +55,10 @@ readonly bytes GRAMMAR_TOKEN_LABEL_COUNT = sizeof(GRAMMAR_TOKEN_LABELS) / sizeof
 
 readonly AnnotationRule ANNOTATION_TABLE[] = {
     {
-        "assert",
-        "#assert",
-        ANNOT_ASSERT,
-        ANNOT_TARGET_CLASS | ANNOT_TARGET_METHOD | ANNOT_TARGET_CTOR,
+        "absolute",
+        "#absolute",
+        ANNOT_ABSOLUTE,
+        ANNOT_TARGET_FIELD | ANNOT_TARGET_PARAM | ANNOT_TARGET_VAR | ANNOT_TARGET_METHOD,
         0u,
         0u,
         ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_DOCTOR | ANNOT_ROLE_EMIT
@@ -134,6 +134,15 @@ readonly AnnotationRule ANNOTATION_TABLE[] = {
         0u,
         1u,
         ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_EMIT
+    },
+    {
+        "nonzero",
+        "#nonzero",
+        ANNOT_NONZERO,
+        ANNOT_TARGET_FIELD | ANNOT_TARGET_PARAM | ANNOT_TARGET_VAR | ANNOT_TARGET_METHOD,
+        0u,
+        0u,
+        ANNOT_ROLE_PARSE | ANNOT_ROLE_CHECK | ANNOT_ROLE_DOCTOR | ANNOT_ROLE_EMIT
     },
     {
         "notnull",
@@ -262,6 +271,10 @@ readonly PrimitiveRule PRIMITIVE_TABLE[] = {
     { "bytes",  "u64",    "bytes",       "ulong",              "uint",   VEX_PRIM_RESERVED | VEX_PRIM_INT | VEX_PRIM_UNSIGNED | VEX_PRIM_NON_NULLABLE,   64u,  8u,  8u,  0LL,                    INT64_MAX },
     { "rgba8",  "rgba8",  "u32",         "uint",               "uint",   VEX_PRIM_RESERVED | VEX_PRIM_COLOR | VEX_PRIM_NON_NULLABLE,                     32u,  4u,  4u,  0LL,                    4294967295LL },
     { "color",  "color",  "VexColor",    "float4",             "vec4",   VEX_PRIM_RESERVED | VEX_PRIM_COLOR | VEX_PRIM_NON_NULLABLE,                     0u,   16u, 16u, 0LL,                    0LL },
+    { "bit8",   "bit8",   "bit8",        "uchar",              "uint",   VEX_PRIM_RESERVED | VEX_PRIM_BITS | VEX_PRIM_NON_NULLABLE,                      8u,   1u,  1u,  0LL,                    255LL },
+    { "bit16",  "bit16",  "bit16",       "ushort",             "uint",   VEX_PRIM_RESERVED | VEX_PRIM_BITS | VEX_PRIM_NON_NULLABLE,                      16u,  2u,  2u,  0LL,                    65535LL },
+    { "bit32",  "bit32",  "bit32",       "uint",               "uint",   VEX_PRIM_RESERVED | VEX_PRIM_BITS | VEX_PRIM_NON_NULLABLE,                      32u,  4u,  4u,  0LL,                    4294967295LL },
+    { "bit64",  "bit64",  "bit64",       "ulong",              "uint",   VEX_PRIM_RESERVED | VEX_PRIM_BITS | VEX_PRIM_NON_NULLABLE,                      64u,  8u,  8u,  0LL,                    INT64_MAX },
     { "b16",    "b16",    "b16",         "bfloat",             "float",  VEX_PRIM_RESERVED | VEX_PRIM_FLOAT | VEX_PRIM_NON_NULLABLE,                     0u,   2u,  2u,  0LL,                    0LL },
     { "f16",    "f16",    "f16",         "half",               "float",  VEX_PRIM_RESERVED | VEX_PRIM_FLOAT | VEX_PRIM_NON_NULLABLE,                     0u,   2u,  2u,  0LL,                    0LL },
     { "f32",    "f32",    "f32",         "float",              "float",  VEX_PRIM_RESERVED | VEX_PRIM_FLOAT | VEX_PRIM_NON_NULLABLE,                     0u,   4u,  4u,  0LL,                    0LL },
@@ -311,7 +324,8 @@ readonly BuiltinClassRule BUILTIN_CLASS_TABLE[] = {
     { BUILTIN_CLASS_F16,        "F16",        true  },
     { BUILTIN_CLASS_F32,        "F32",        true  },
     { BUILTIN_CLASS_F64,        "F64",        true  },
-    { BUILTIN_CLASS_OBJC,       "ObjC",       true  }
+    { BUILTIN_CLASS_OBJC,       "ObjC",       true  },
+    { BUILTIN_CLASS_BOOL,       "Bool",       true  }
 };
 
 readonly bytes BUILTIN_CLASS_TABLE_COUNT = sizeof(BUILTIN_CLASS_TABLE) / sizeof(BUILTIN_CLASS_TABLE[0]);
@@ -367,11 +381,20 @@ readonly BuiltinMethodRule BUILTIN_METHOD_TABLE[] = {
     { BUILTIN_CLASS_STRING,   "length",        "bytes",  false, METH_FLAG_PURE | METH_FLAG_NON_NEG },
     { BUILTIN_CLASS_STRING,   "parse",         "string", false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
     { BUILTIN_CLASS_STRING,   "equals",        "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_STRING,   "equalsIgnoreCase", "bool", false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_STRING,   "are",           "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_STRING,   "none",          "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_STRING,   "areIgnoreCase", "bool",   false, METH_FLAG_PURE },
     { BUILTIN_CLASS_STRING,   "concat",        "string", false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
     { BUILTIN_CLASS_STRING,   "contains",      "bool",   false, METH_FLAG_PURE },
     { BUILTIN_CLASS_STRING,   "startsWith",    "bool",   false, METH_FLAG_PURE },
     { BUILTIN_CLASS_STRING,   "endsWith",      "bool",   false, METH_FLAG_PURE },
     { BUILTIN_CLASS_STRING,   "slice",         "string", false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
+
+    { BUILTIN_CLASS_BOOL,     "or",            "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_BOOL,     "and",           "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_BOOL,     "none",          "bool",   false, METH_FLAG_PURE },
+    { BUILTIN_CLASS_BOOL,     "xor",           "bool",   false, METH_FLAG_PURE },
 
     { BUILTIN_CLASS_UTF8,     "fromString",    "utf8",   true,  METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },
     { BUILTIN_CLASS_UTF8,     "toString",      "string", false, METH_FLAG_ALLOCATES | METH_FLAG_NO_HOTCODE },

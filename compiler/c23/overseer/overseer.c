@@ -68,6 +68,7 @@ bool vex_overseer_is_known_type(readonly VexOverseer *ov, readonly VexFile *ctxF
         VexStr_equalsC(name, "System") || VexStr_equalsC(name, "Range") ||
         VexStr_equalsC(name, "Object") || VexStr_equalsC(name, "Enum") ||
         VexStr_equalsC(name, "ObjC") || VexStr_equalsC(name, "String") ||
+        VexStr_equalsC(name, "Bool") ||
         VexStr_equalsC(name, "Iterable") || VexStr_equalsC(name, "Annotation")) {
         return true;
     }
@@ -361,7 +362,9 @@ readonly VexFile *vex_overseer_find_class(readonly VexOverseer *ov, VexStr name)
     for (bytes i = 0u; i < (*ov).fileCount; i++) {
         if (VexStr_equals((*ov).files[i].className, name) ||
             ((*ov).files[i].primitiveAlias.len > 0u &&
-             VexStr_equals((*ov).files[i].primitiveAlias, name))) {
+             VexStr_equals((*ov).files[i].primitiveAlias, name)) ||
+            ((*ov).files[i].isFromVexc && (*ov).files[i].vexcAlias.len > 0u &&
+             VexStr_equals((*ov).files[i].vexcAlias, name))) {
             return &(*ov).files[i];
         }
     }
@@ -1143,6 +1146,7 @@ static fn VexOverseer_computeReachability(VexOverseer *ov)
                 if (rt.marked[fi][m] && !rt.scanned[fi][m]) {
                     rt.scanned[fi][m] = true;
                     if (!(*ov).files[fi].methods[m].isIntrinsic &&
+                        !(*ov).files[fi].methods[m].isExtern &&
                         !(*ov).files[fi].methods[m].isAbstract) {
                         VexOverseerReach_scanStmts(
                             &rt, fi,
@@ -1206,7 +1210,7 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
         readonly VexFile *f = &files[i];
         readonly VexFile *parent = nullptr;
 
-        if ((*f).outerClassName.len == 0u &&
+        if (!(*f).isFromVexc && (*f).outerClassName.len == 0u &&
             !VexOverseer_filenameMatchesClass((*f).filename, (*f).className) &&
             !((*f).primitiveAlias.len > 0u &&
               VexOverseer_filenameMatchesClass((*f).filename, (*f).primitiveAlias))) {
@@ -1223,12 +1227,15 @@ bool vex_overseer_run(VexOverseer *ov, VexCompilerArena *arena,
         if (!VexOverseer_packageValidFormat((*f).packageName)) {
             vex_err_pkg_invalid_package_format((*f).filename, VexStr_fromParts((*f).packageName.data, (bytes)((i32) (*f).packageName.len)));
             ok = false;
-        } else if (!VexOverseer_packageMatchesPath((*f).filename, (*f).packageName)) {
+        } else if (!(*f).isFromVexc && !VexOverseer_packageMatchesPath((*f).filename, (*f).packageName)) {
             vex_err_pkg_package_does_not_match_directory((*f).filename, VexStr_fromParts((*f).packageName.data, (bytes)((i32) (*f).packageName.len)));
             ok = false;
         }
 
         for (bytes imp = 0u; imp < (*f).importCount; imp++) {
+            if ((*f).imports[imp].isExtern && !(*f).imports[imp].isVexc) {
+                continue;
+            }
             readonly VexFile *ic = vex_overseer_find_class(ov, (*f).imports[imp].className);
             if (ic && ic != f) {
                 if ((*ic).isPrivate) {

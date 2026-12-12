@@ -426,40 +426,56 @@ static string VexGpu_lookupMath(VexGpuTarget target, VexStr fnName,
 static string VexGpu_mapExternMath(VexGpuTarget target, VexStr fnName)
 {
     static readonly struct VexGpuMathEntry table[] = {
-        { "sinf",       "sin",       nullptr,     "precise::sin",  "_vex_strict_sinf"  },
-        { "cosf",       "cos",       nullptr,     "precise::cos",  "_vex_strict_cosf"  },
-        { "tanf",       "tan",       nullptr,     "precise::tan",  "_vex_strict_tanf"  },
-        { "tanhf",      "tanh",      nullptr,     "precise::tanh", "_vex_strict_tanhf" },
-        { "asinf",      "asin",      nullptr,     "asin",          "asin"              },
-        { "acosf",      "acos",      nullptr,     "acos",          "acos"              },
-        { "atanf",      "atan",      nullptr,     "atan",          "atan"              },
-        { "atan2f",     "atan2",     nullptr,     "atan2",         "atan"              },
-        { "sqrtf",      "sqrt",      nullptr,     "precise::sqrt", "sqrt"              },
-        { "powf",       "pow",       nullptr,     "precise::pow",  "pow"               },
-        { "expf",       "exp",       nullptr,     "precise::exp",  "exp"               },
-        { "logf",       "log",       nullptr,     "precise::log",  "log"               },
-        { "fabsf",      "fabs",      nullptr,     "fabs",          "abs"               },
-        { "floorf",     "floor",     nullptr,     "floor",         "floor"             },
-        { "ceilf",      "ceil",      nullptr,     "ceil",          "ceil"              },
-        { "roundf",     "round",     nullptr,     "round",         "round"             },
-        { "truncf",     "trunc",     nullptr,     "trunc",         "trunc"             },
-        { "rintf",      "rint",      nullptr,     "rint",          "roundEven"         },
-        { "nearbyintf", "nearbyint", nullptr,     "rint",          "roundEven"         }
+        { "sinf",       "sin",       nullptr,     "sin",       "sin"       },
+        { "cosf",       "cos",       nullptr,     "cos",       "cos"       },
+        { "tanf",       "tan",       nullptr,     "tan",       "tan"       },
+        { "tanhf",      "tanh",      nullptr,     "tanh",      "tanh"      },
+        { "asinf",      "asin",      nullptr,     "asin",      "asin"      },
+        { "acosf",      "acos",      nullptr,     "acos",      "acos"      },
+        { "atanf",      "atan",      nullptr,     "atan",      "atan"      },
+        { "atan2f",     "atan2",     nullptr,     "atan2",     "atan"      },
+        { "sqrtf",      "sqrt",      nullptr,     "sqrt",      "sqrt"      },
+        { "powf",       "pow",       nullptr,     "pow",       "pow"       },
+        { "expf",       "exp",       nullptr,     "exp",       "exp"       },
+        { "logf",       "log",       nullptr,     "log",       "log"       },
+        { "fabsf",      "fabs",      nullptr,     "fabs",      "abs"       },
+        { "floorf",     "floor",     nullptr,     "floor",     "floor"     },
+        { "ceilf",      "ceil",      nullptr,     "ceil",      "ceil"      },
+        { "roundf",     "round",     nullptr,     "round",     "round"     },
+        { "truncf",     "trunc",     nullptr,     "trunc",     "trunc"     },
+        { "rintf",      "rint",      nullptr,     "rint",      "roundEven" },
+        { "nearbyintf", "nearbyint", nullptr,     "rint",      "roundEven" }
     };
     return VexGpu_lookupMath(target, fnName, table, sizeof(table) / sizeof(table[0]));
 }
 
-static string VexGpu_mapFastMath(VexGpuTarget target, VexStr fnName)
+static string VexGpu_mapMathIntrinsic(VexGpuTarget target, VexStr fnName)
 {
     static readonly struct VexGpuMathEntry table[] = {
-        { "sinf",     "sind",     "sin",     "fast::sin",   "sin"         },
-        { "cosf",     "cosd",     "cos",     "fast::cos",   "cos"         },
-        { "tanf",     "tand",     "tan",     "fast::tan",   "tan"         },
-        { "invSqrtf", "invSqrtd", "invSqrt", "fast::rsqrt", "inversesqrt" },
-        { "sqrtf",    "sqrtd",    "sqrt",    "fast::sqrt",  "sqrt"        },
-        { "expf",     "expd",     "exp",     "fast::exp",   "exp"         },
-        { "logf",     "logd",     "log",     "fast::log",   "log"         },
-        { "powf",     "powd",     "pow",     "fast::pow",   "pow"         }
+        { "sin",        nullptr, nullptr, "sin",        "sin"         },
+        { "cos",        nullptr, nullptr, "cos",        "cos"         },
+        { "tan",        nullptr, nullptr, "tan",        "tan"         },
+        { "tanh",       nullptr, nullptr, "tanh",       "tanh"        },
+        { "asin",       nullptr, nullptr, "asin",       "asin"        },
+        { "acos",       nullptr, nullptr, "acos",       "acos"        },
+        { "atan",       nullptr, nullptr, "atan",       "atan"        },
+        { "atan2",      nullptr, nullptr, "atan2",      "atan"        },
+        { "sqrt",       nullptr, nullptr, "sqrt",       "sqrt"        },
+        { "invSqrt",    nullptr, nullptr, "rsqrt",      "inversesqrt" },
+        { "pow",        nullptr, nullptr, "pow",        "pow"         },
+        { "exp",        nullptr, nullptr, "exp",        "exp"         },
+        { "log",        nullptr, nullptr, "log",        "log"         },
+        { "abs",        nullptr, nullptr, "fabs",       "abs"         },
+        { "floor",      nullptr, nullptr, "floor",      "floor"       },
+        { "ceil",       nullptr, nullptr, "ceil",       "ceil"        },
+        { "round",      nullptr, nullptr, "round",      "round"       },
+        { "trunc",      nullptr, nullptr, "trunc",      "trunc"       },
+        { "min",        nullptr, nullptr, "min",        "min"         },
+        { "max",        nullptr, nullptr, "max",        "max"         },
+        { "clamp",      nullptr, nullptr, "clamp",      "clamp"       },
+        { "lerp",       nullptr, nullptr, "mix",        "mix"         },
+        { "sign",       nullptr, nullptr, "sign",       "sign"        },
+        { "smoothstep", nullptr, nullptr, "smoothstep", "smoothstep"  }
     };
     return VexGpu_lookupMath(target, fnName, table, sizeof(table) / sizeof(table[0]));
 }
@@ -478,18 +494,33 @@ static bool VexGpu_isUniformParam(readonly VexGpuEmitCtx *ctx, VexStr name)
     return false;
 }
 
-static bool VexGpu_isSliceParam(readonly VexGpuEmitCtx *ctx, VexStr name)
+static bool VexGpu_findSliceParam(readonly VexGpuEmitCtx *ctx, VexStr name, u32 *outBindIdx, VexStr *outType)
 {
     if (!(*ctx).inEntry || !(*ctx).entryMeth) {
         return false;
     }
+    u32 bindIdx = 0u;
     for (bytes i = 0u; i < (*(*ctx).entryMeth).paramCount; i++) {
         readonly VexParam *p = &(*(*ctx).entryMeth).params[i];
-        if ((*p).isSlice && VexStr_equals((*p).name, name)) {
-            return true;
+        if ((*p).isSlice) {
+            if (VexStr_equals((*p).name, name)) {
+                if (outBindIdx) {
+                    *outBindIdx = bindIdx;
+                }
+                if (outType) {
+                    *outType = (*p).typeName;
+                }
+                return true;
+            }
+            bindIdx = bindIdx + 1u;
         }
     }
     return false;
+}
+
+static bool VexGpu_isSliceParam(readonly VexGpuEmitCtx *ctx, VexStr name)
+{
+    return VexGpu_findSliceParam(ctx, name, nullptr, nullptr);
 }
 
 static string VexGpu_tokOp(VexTokenKind op)
@@ -558,6 +589,24 @@ static void VexGpu_emitExpr(VexGpuEmitCtx *ctx, readonly VexExpr *e)
         case VEX_EXPR_MEMBER: {
             readonly VexExpr *obj = (*e).as.member.object;
             if (obj && (*obj).kind == VEX_EXPR_IDENT) {
+                u32 sliceBind = 0u;
+                VexStr sliceElemTy;
+                memset(&sliceElemTy, 0, sizeof(VexStr));
+                if (VexStr_equalsC((*e).as.member.field, "len") &&
+                    VexGpu_findSliceParam(ctx, (*obj).as.lit, &sliceBind, &sliceElemTy)) {
+                    if ((*ctx).target == VEX_GPU_GLSL) {
+                        VexGpuBuf_puts(out, "uint(_buf_");
+                        VexGpuBuf_putStr(out, (*obj).as.lit);
+                        VexGpuBuf_puts(out, ".data.length())");
+                    } else {
+                        char lenBuf[64];
+                        snprintf(lenBuf, sizeof(lenBuf), "(_vex_buf_bytes[%u] / sizeof(", sliceBind);
+                        VexGpuBuf_puts(out, lenBuf);
+                        VexGpu_emitType((*ctx).ov, (*ctx).target, out, sliceElemTy);
+                        VexGpuBuf_puts(out, "))");
+                    }
+                    break;
+                }
                 readonly VexFile *tcls = vex_overseer_find_class((*ctx).ov, (*obj).as.lit);
                 if (tcls && VexGpu_findModVar(tcls, (*e).as.member.field)) {
                     VexGpuBuf_putStr(out, (*tcls).className);
@@ -578,16 +627,65 @@ static void VexGpu_emitExpr(VexGpuEmitCtx *ctx, readonly VexExpr *e)
             VexGpuBuf_putc(out, ']');
             break;
         case VEX_EXPR_CAST: {
+            VexStr dstTy = (*e).as.cast.typeName;
+            readonly VexExpr *op = (*e).as.cast.operand;
+            readonly VexExpr *inner = op;
+            while (inner && (*inner).kind == VEX_EXPR_UNARY &&
+                   ((*inner).as.unary.op == VEX_TOK_MINUS || (*inner).as.unary.op == VEX_TOK_PLUS)) {
+                inner = (*inner).as.unary.operand;
+            }
+            if (vex_prim_is_bits(dstTy)) {
+                if ((*ctx).target == VEX_GPU_METAL) {
+                    if (inner && (*inner).kind == VEX_EXPR_INT) {
+                        VexGpuBuf_puts(out, "((");
+                        VexGpu_emitType((*ctx).ov, (*ctx).target, out, dstTy);
+                        VexGpuBuf_puts(out, ")(");
+                        VexGpu_emitExpr(ctx, op);
+                        VexGpuBuf_puts(out, "))");
+                    } else {
+                        VexGpuBuf_puts(out, "as_type<");
+                        VexGpu_emitType((*ctx).ov, (*ctx).target, out, dstTy);
+                        VexGpuBuf_puts(out, ">(");
+                        if (inner && (*inner).kind == VEX_EXPR_FLOAT && VexStr_equalsC(dstTy, "bit32")) {
+                            VexGpuBuf_puts(out, "float(");
+                            VexGpu_emitExpr(ctx, op);
+                            VexGpuBuf_putc(out, ')');
+                        } else {
+                            VexGpu_emitExpr(ctx, op);
+                        }
+                        VexGpuBuf_putc(out, ')');
+                    }
+                } else {
+                    if (VexStr_equalsC(dstTy, "bit32") && inner && (*inner).kind != VEX_EXPR_INT) {
+                        VexGpuBuf_puts(out, "floatBitsToUint(");
+                        VexGpu_emitExpr(ctx, op);
+                        VexGpuBuf_putc(out, ')');
+                    } else {
+                        VexGpu_emitType((*ctx).ov, (*ctx).target, out, dstTy);
+                        VexGpuBuf_putc(out, '(');
+                        VexGpu_emitExpr(ctx, op);
+                        VexGpuBuf_putc(out, ')');
+                    }
+                }
+                break;
+            }
+            if (VexStr_equalsC(dstTy, "f32") && op && (*op).kind == VEX_EXPR_CAST &&
+                vex_prim_is_bits((*op).as.cast.typeName)) {
+                VexGpuBuf_puts(out, (*ctx).target == VEX_GPU_METAL ? "as_type<float>(" : "uintBitsToFloat(");
+                VexGpu_emitExpr(ctx, op);
+                VexGpuBuf_putc(out, ')');
+                break;
+            }
             if ((*ctx).target == VEX_GPU_METAL) {
                 VexGpuBuf_puts(out, "((");
-                VexGpu_emitType((*ctx).ov, (*ctx).target, out, (*e).as.cast.typeName);
+                VexGpu_emitType((*ctx).ov, (*ctx).target, out, dstTy);
                 VexGpuBuf_puts(out, ")(");
-                VexGpu_emitExpr(ctx, (*e).as.cast.operand);
+                VexGpu_emitExpr(ctx, op);
                 VexGpuBuf_puts(out, "))");
             } else {
-                VexGpu_emitType((*ctx).ov, (*ctx).target, out, (*e).as.cast.typeName);
+                VexGpu_emitType((*ctx).ov, (*ctx).target, out, dstTy);
                 VexGpuBuf_putc(out, '(');
-                VexGpu_emitExpr(ctx, (*e).as.cast.operand);
+                VexGpu_emitExpr(ctx, op);
                 VexGpuBuf_putc(out, ')');
             }
             break;
@@ -651,10 +749,28 @@ static void VexGpu_emitExpr(VexGpuEmitCtx *ctx, readonly VexExpr *e)
                     VexGpuBuf_puts(out, (*ctx).target == VEX_GPU_METAL ? "as_type<uint>" : "floatBitsToUint");
                 } else if (VexStr_equalsC(objName, "F32") && VexStr_equalsC(fnName, "fromBits")) {
                     VexGpuBuf_puts(out, (*ctx).target == VEX_GPU_METAL ? "as_type<float>" : "uintBitsToFloat");
-                } else if (VexStr_equalsC(objName, "FastMath")) {
-                    string fm = VexGpu_mapFastMath((*ctx).target, fnName);
-                    if (fm) {
-                        VexGpuBuf_puts(out, fm);
+                } else if (VexStr_equalsC(objName, "Math") &&
+                           VexStr_equalsC(fnName, "roundi") && (*e).as.call.argCount == 1u) {
+                    VexGpuBuf_puts(out, "int(round(");
+                    VexGpu_emitExpr(ctx, (*e).as.call.args[0]);
+                    VexGpuBuf_puts(out, "))");
+                    break;
+                } else if (VexStr_equalsC(objName, "Math") &&
+                           VexStr_equalsC(fnName, "toRadians") && (*e).as.call.argCount == 1u) {
+                    VexGpuBuf_puts(out, "((");
+                    VexGpu_emitExpr(ctx, (*e).as.call.args[0]);
+                    VexGpuBuf_puts(out, (*ctx).target == VEX_GPU_METAL ? ") * 0.017453292519943295f)" : ") * 0.017453292519943295)");
+                    break;
+                } else if (VexStr_equalsC(objName, "Math") &&
+                           VexStr_equalsC(fnName, "toDegrees") && (*e).as.call.argCount == 1u) {
+                    VexGpuBuf_puts(out, "((");
+                    VexGpu_emitExpr(ctx, (*e).as.call.args[0]);
+                    VexGpuBuf_puts(out, (*ctx).target == VEX_GPU_METAL ? ") * 57.29577951308232f)" : ") * 57.29577951308232)");
+                    break;
+                } else if (VexStr_equalsC(objName, "Math")) {
+                    string mi = VexGpu_mapMathIntrinsic((*ctx).target, fnName);
+                    if (mi) {
+                        VexGpuBuf_puts(out, mi);
                     } else {
                         VexGpuBuf_putStr(out, objName);
                         VexGpuBuf_putc(out, '_');
@@ -863,43 +979,6 @@ static void VexGpu_emitShader(readonly VexOverseer *ov,
         VexGpuBuf_puts(out, "#include <metal_stdlib>\nusing namespace metal;\n\n");
     } else {
         VexGpuBuf_puts(out, "#version 450\nlayout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;\n\n");
-        bool usesStrict = false;
-        for (bytes i = 0u; i < helpers.count; i++) {
-            if (VexStr_equalsC((*helpers.items[i].cls).className, "StrictMath")) {
-                usesStrict = true;
-                break;
-            }
-        }
-        if (usesStrict) {
-            VexGpuBuf_puts(out,
-                "float _vex_strict_sinf(float x) {\n"
-                "    if (abs(x) > 524288.0) { return sin(x); }\n"
-                "    float k = roundEven(x * 0.15915494309189535);\n"
-                "    precise float w0 = ((x - k * 6.28125) - k * 1.9350051879882812e-3) - k * 3.019915979507459e-7;\n"
-                "    float w1 = (w0 > 1.57079637) ? (3.14159274 - w0) : w0;\n"
-                "    float w = (w1 < -1.57079637) ? (-3.14159274 - w1) : w1;\n"
-                "    float w2 = w * w;\n"
-                "    return w * (1.0 + w2 * (-1.66666667e-1 + w2 * (8.33333333e-3 + w2 * (-1.98412698e-4 + w2 * (2.75573192e-6 + w2 * -2.50521084e-8)))));\n"
-                "}\n\n"
-                "float _vex_strict_cosf(float x) {\n"
-                "    if (abs(x) > 524288.0) { return cos(x); }\n"
-                "    float k = roundEven(x * 0.15915494309189535);\n"
-                "    precise float w0 = ((x - k * 6.28125) - k * 1.9350051879882812e-3) - k * 3.019915979507459e-7;\n"
-                "    float s0 = w0 + 1.57079637;\n"
-                "    float w = (s0 > 1.57079637) ? (3.14159274 - s0) : s0;\n"
-                "    float w2 = w * w;\n"
-                "    return w * (1.0 + w2 * (-1.66666667e-1 + w2 * (8.33333333e-3 + w2 * (-1.98412698e-4 + w2 * (2.75573192e-6 + w2 * -2.50521084e-8)))));\n"
-                "}\n\n"
-                "float _vex_strict_tanf(float x) {\n"
-                "    return _vex_strict_sinf(x) / _vex_strict_cosf(x);\n"
-                "}\n\n"
-                "float _vex_strict_tanhf(float x) {\n"
-                "    if (x >= 10.0) { return 1.0; }\n"
-                "    if (x <= -10.0) { return -1.0; }\n"
-                "    float e2 = exp(2.0 * x);\n"
-                "    return (e2 - 1.0) / (e2 + 1.0);\n"
-                "}\n\n");
-        }
     }
 
     for (bytes i = 0u; i < structs.count; i++) {
@@ -1033,7 +1112,7 @@ static void VexGpu_emitShader(readonly VexOverseer *ov,
         if (!firstArg) {
             VexGpuBuf_puts(out, ", ");
         }
-        VexGpuBuf_puts(out, "uint gid [[thread_position_in_grid]]) {\n");
+        VexGpuBuf_puts(out, "constant ulong *_vex_buf_bytes [[buffer(30)]], uint gid [[thread_position_in_grid]]) {\n");
     } else {
         u32 bindIdx = 0u;
         for (bytes p = 0u; p < (*entryMeth).paramCount; p++) {

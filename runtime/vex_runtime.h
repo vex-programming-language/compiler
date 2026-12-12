@@ -12,6 +12,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__APPLE__) || defined(__unix__)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 typedef int8_t              i8;
 typedef int16_t             i16;
@@ -50,6 +54,19 @@ typedef char                utf8;
 typedef const char         *str;
 typedef const char         *string;
 typedef u32                 rgba8;
+typedef u8                  bit8;
+typedef u16                 bit16;
+typedef u32                 bit32;
+typedef u64                 bit64;
+
+#define VEX_BITCAST(DstType, expr) \
+    __extension__ ({ \
+        auto _vex_bc_src = (expr); \
+        _Static_assert(sizeof(_vex_bc_src) == sizeof(DstType), "bitN reinterpret requires identical byte width"); \
+        DstType _vex_bc_dst; \
+        memcpy(&_vex_bc_dst, &_vex_bc_src, sizeof(DstType)); \
+        _vex_bc_dst; \
+    })
 
 /**
  * 16-byte linear RGBA color primitive (4 x f32 channels in [0.0, 1.0]).
@@ -175,6 +192,10 @@ VEX_SLICE_TYPEDEF(bool, VexSlice_bool);
 VEX_SLICE_TYPEDEF(utf8, VexSlice_utf8);
 VEX_SLICE_TYPEDEF(string, VexSlice_string);
 VEX_SLICE_TYPEDEF(rgba8, VexSlice_rgba8);
+VEX_SLICE_TYPEDEF(bit8, VexSlice_bit8);
+VEX_SLICE_TYPEDEF(bit16, VexSlice_bit16);
+VEX_SLICE_TYPEDEF(bit32, VexSlice_bit32);
+VEX_SLICE_TYPEDEF(bit64, VexSlice_bit64);
 VEX_SLICE_TYPEDEF(VexColor, VexSlice_color);
 VEX_SLICE_TYPEDEF(VexAny, VexSlice_any);
 
@@ -312,6 +333,13 @@ i32 vex_console_read_char(void);
 bool vex_console_is_tty(void);
 fn vex_console_clear(void);
 fn vex_console_warn_prefix(string file, u32 line);
+fn vex_console_color_begin_color(VexColor c);
+fn vex_console_color_begin_rgba8(u32 hex);
+fn vex_console_color_end(void);
+#define vex_console_color_begin(c) _Generic((c), \
+    VexColor: vex_console_color_begin_color, \
+    default: vex_console_color_begin_rgba8 \
+)(c)
 
 string vex_sys_os_name(void);
 string vex_sys_arch(void);
@@ -500,6 +528,10 @@ VEX_SLICE_COPY_HELPER(bool, VexSlice_bool)
 VEX_SLICE_COPY_HELPER(utf8, VexSlice_utf8)
 VEX_SLICE_COPY_HELPER(string, VexSlice_string)
 VEX_SLICE_COPY_HELPER(rgba8, VexSlice_rgba8)
+VEX_SLICE_COPY_HELPER(bit8, VexSlice_bit8)
+VEX_SLICE_COPY_HELPER(bit16, VexSlice_bit16)
+VEX_SLICE_COPY_HELPER(bit32, VexSlice_bit32)
+VEX_SLICE_COPY_HELPER(bit64, VexSlice_bit64)
 VEX_SLICE_COPY_HELPER(VexColor, VexSlice_color)
 VEX_SLICE_COPY_HELPER(VexAny, VexSlice_any)
 
@@ -702,6 +734,108 @@ static inline f64 vex_checked_div_f64(f64 a, f64 b, string file, u32 line)
         vex_trap_emit(VEX_TRAP_DIV_ZERO_F64_DIVISION_ZERO, file, (u32)(line), nullptr, nullptr);
     }
     return a / b;
+}
+
+static inline f32 vex_math_invsqrt_f32(f32 x)
+{
+    return (x <= 0.0f) ? 0.0f : (1.0f / sqrtf(x));
+}
+
+static inline f64 vex_math_invsqrt_f64(f64 x)
+{
+    return (x <= 0.0) ? 0.0 : (1.0 / sqrt(x));
+}
+
+static inline f32 vex_math_min_f32(f32 a, f32 b)
+{
+    return (a < b) ? a : b;
+}
+
+static inline f64 vex_math_min_f64(f64 a, f64 b)
+{
+    return (a < b) ? a : b;
+}
+
+static inline f32 vex_math_max_f32(f32 a, f32 b)
+{
+    return (a > b) ? a : b;
+}
+
+static inline f64 vex_math_max_f64(f64 a, f64 b)
+{
+    return (a > b) ? a : b;
+}
+
+static inline f32 vex_math_clamp_f32(f32 v, f32 lo, f32 hi)
+{
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+static inline f64 vex_math_clamp_f64(f64 v, f64 lo, f64 hi)
+{
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+static inline f32 vex_math_lerp_f32(f32 a, f32 b, f32 t)
+{
+    return a + (t * (b - a));
+}
+
+static inline f64 vex_math_lerp_f64(f64 a, f64 b, f64 t)
+{
+    return a + (t * (b - a));
+}
+
+static inline f32 vex_math_sign_f32(f32 v)
+{
+    return (v < 0.0f) ? -1.0f : ((v > 0.0f) ? 1.0f : 0.0f);
+}
+
+static inline f64 vex_math_sign_f64(f64 v)
+{
+    return (v < 0.0) ? -1.0 : ((v > 0.0) ? 1.0 : 0.0);
+}
+
+static inline f32 vex_math_smoothstep_f32(f32 edge0, f32 edge1, f32 x)
+{
+    f32 t = vex_math_clamp_f32((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - (2.0f * t));
+}
+
+static inline f64 vex_math_smoothstep_f64(f64 edge0, f64 edge1, f64 x)
+{
+    f64 t = vex_math_clamp_f64((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    return t * t * (3.0 - (2.0 * t));
+}
+
+static inline f32 vex_math_torad_f32(f32 deg)
+{
+    return deg * 0.017453292519943295f;
+}
+
+static inline f64 vex_math_torad_f64(f64 deg)
+{
+    return deg * 0.01745329251994329577;
+}
+
+static inline f32 vex_math_todeg_f32(f32 rad)
+{
+    return rad * 57.29577951308232f;
+}
+
+static inline f64 vex_math_todeg_f64(f64 rad)
+{
+    return rad * 57.2957795130823208768;
+}
+
+static inline i32 vex_math_roundi_f32(f32 v)
+{
+    return (i32) lroundf(v);
+}
+
+static inline i64 vex_math_roundl_f64(f64 v)
+{
+    return (i64) llround(v);
 }
 
 static inline i64 vex_checked_shl_i64(i64 a, i64 b, u32 width, string file, u32 line)
@@ -1438,6 +1572,264 @@ static inline void vex_mail_free(u64 handle)
     if (handle != (u64) 0u) {
         free((void*)(uintptr_t) handle);
     }
+}
+
+/**
+ * Isolated guard-paged memory box backing secure<T> and transient<T>.
+ * @field mapBase     base address of mmap region including leading/trailing PROT_NONE guards
+ * @field mapLen      total mapped byte length including guard pages
+ * @field payload     pointer to readable/writable isolated payload bytes
+ * @field elemSize    payload byte width of T
+ * @field pageSize    host virtual memory page size in bytes
+ * @field isolated    true when backed by guard-paged mmap isolation
+ * @field locked      true when payload pages are pinned in RAM via mlock
+ * @field alive       true while payload is mapped and not burned
+ * @field isTransient true for transient<T> boxes
+ */
+typedef struct VexSecureBox {
+    void  *mapBase;
+    bytes  mapLen;
+    u8    *payload;
+    bytes  elemSize;
+    bytes  pageSize;
+    bool   isolated;
+    bool   locked;
+    bool   alive;
+    bool   isTransient;
+} VexSecureBox;
+
+static inline void vex_secure_wipe_mem(void *ptr, bytes len)
+{
+    if (ptr == nullptr || len == 0u) {
+        return;
+    }
+    volatile u8 *p = (volatile u8*) ptr;
+    for (bytes i = 0u; i < len; i++) {
+        p[i] = (u8) 0u;
+    }
+    atomic_signal_fence(memory_order_seq_cst);
+}
+
+static inline u64 vex_secure_alloc_impl(bytes elemSize, const void *initData, bool lockPages, bool isTransient)
+{
+    VexSecureBox *sb = (VexSecureBox*) calloc(1u, sizeof(VexSecureBox));
+    if (!sb) {
+        return (u64) 0u;
+    }
+    bytes sz = elemSize > 0u ? elemSize : (bytes) 1u;
+    (*sb).elemSize = elemSize;
+    (*sb).isTransient = isTransient;
+#if defined(__APPLE__) || defined(__unix__)
+    long psRaw = sysconf(_SC_PAGESIZE);
+    bytes pageSize = (psRaw > 0) ? (bytes) psRaw : (bytes) VEX_PAGE_SIZE;
+    bytes dataPages = (sz + pageSize - (bytes) 1u) & ~(pageSize - (bytes) 1u);
+    bytes totalMap = pageSize + dataPages + pageSize;
+    void *mapped = mmap(nullptr, totalMap, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, (off_t) 0);
+    if (mapped != MAP_FAILED) {
+        u8 *payload = ((u8*) mapped) + pageSize;
+        if (mprotect(payload, dataPages, PROT_READ | PROT_WRITE) == 0) {
+            (*sb).mapBase = mapped;
+            (*sb).mapLen = totalMap;
+            (*sb).payload = payload;
+            (*sb).pageSize = pageSize;
+            (*sb).isolated = true;
+            if (lockPages) {
+                if (mlock(payload, dataPages) == 0) {
+                    (*sb).locked = true;
+                }
+            }
+        } else {
+            munmap(mapped, totalMap);
+        }
+    }
+#else
+    (void) lockPages;
+#endif
+    if ((*sb).payload == nullptr) {
+        (*sb).payload = (u8*) calloc(1u, sz);
+        if (!(*sb).payload) {
+            free(sb);
+            return (u64) 0u;
+        }
+        (*sb).isolated = false;
+    }
+    if (initData != nullptr && elemSize > 0u) {
+        memcpy((*sb).payload, initData, elemSize);
+    }
+    (*sb).alive = true;
+    return (u64)(uintptr_t) sb;
+}
+
+static inline void vex_secure_unmap_payload(VexSecureBox *sb)
+{
+    if (!sb) {
+        return;
+    }
+    if ((*sb).payload != nullptr) {
+        vex_secure_wipe_mem((*sb).payload, (*sb).elemSize > 0u ? (*sb).elemSize : (bytes) 1u);
+#if defined(__APPLE__) || defined(__unix__)
+        if ((*sb).isolated && (*sb).mapBase != nullptr) {
+            bytes dataLen = (*sb).mapLen - ((bytes) 2u * (*sb).pageSize);
+            if ((*sb).locked) {
+                munlock((*sb).payload, dataLen);
+                (*sb).locked = false;
+            }
+            munmap((*sb).mapBase, (*sb).mapLen);
+            (*sb).mapBase = nullptr;
+            (*sb).mapLen = 0u;
+            (*sb).isolated = false;
+        } else {
+            free((*sb).payload);
+        }
+#else
+        free((*sb).payload);
+#endif
+        (*sb).payload = nullptr;
+    }
+    (*sb).alive = false;
+}
+
+static inline u64 vex_secure_alloc(bytes elemSize, const void *initData)
+{
+    return vex_secure_alloc_impl(elemSize, initData, false, false);
+}
+
+static inline void vex_secure_read(u64 handle, void *dst, bytes elemSize)
+{
+    if (dst == nullptr || elemSize == 0u) {
+        return;
+    }
+    if (handle == (u64) 0u) {
+        memset(dst, 0, elemSize);
+        return;
+    }
+    VexSecureBox *sb = (VexSecureBox*)(uintptr_t) handle;
+    if (!(*sb).alive || (*sb).payload == nullptr) {
+        memset(dst, 0, elemSize);
+        return;
+    }
+    bytes n = elemSize < (*sb).elemSize ? elemSize : (*sb).elemSize;
+    memcpy(dst, (*sb).payload, n);
+}
+
+static inline void vex_secure_write(u64 handle, const void *src, bytes elemSize)
+{
+    if (handle == (u64) 0u || src == nullptr || elemSize == 0u) {
+        return;
+    }
+    VexSecureBox *sb = (VexSecureBox*)(uintptr_t) handle;
+    if (!(*sb).alive || (*sb).payload == nullptr) {
+        return;
+    }
+    bytes n = elemSize < (*sb).elemSize ? elemSize : (*sb).elemSize;
+    memcpy((*sb).payload, src, n);
+}
+
+static inline void vex_secure_wipe(u64 handle)
+{
+    if (handle == (u64) 0u) {
+        return;
+    }
+    VexSecureBox *sb = (VexSecureBox*)(uintptr_t) handle;
+    if ((*sb).alive && (*sb).payload != nullptr) {
+        vex_secure_wipe_mem((*sb).payload, (*sb).elemSize);
+    }
+}
+
+static inline bool vex_secure_is_isolated(u64 handle)
+{
+    if (handle == (u64) 0u) {
+        return false;
+    }
+    VexSecureBox *sb = (VexSecureBox*)(uintptr_t) handle;
+    return (*sb).alive && (*sb).isolated;
+}
+
+static inline bool vex_secure_equals(u64 aHandle, u64 bHandle)
+{
+    if (aHandle == (u64) 0u || bHandle == (u64) 0u) {
+        return false;
+    }
+    VexSecureBox *a = (VexSecureBox*)(uintptr_t) aHandle;
+    VexSecureBox *b = (VexSecureBox*)(uintptr_t) bHandle;
+    if (!(*a).alive || !(*b).alive || (*a).payload == nullptr || (*b).payload == nullptr) {
+        return false;
+    }
+    if ((*a).elemSize != (*b).elemSize) {
+        return false;
+    }
+    volatile u8 diff = (u8) 0u;
+    for (bytes i = 0u; i < (*a).elemSize; i++) {
+        diff = (u8)(diff | (u8)((*a).payload[i] ^ (*b).payload[i]));
+    }
+    return diff == (u8) 0u;
+}
+
+static inline void vex_secure_free(u64 handle)
+{
+    if (handle == (u64) 0u) {
+        return;
+    }
+    VexSecureBox *sb = (VexSecureBox*)(uintptr_t) handle;
+    vex_secure_unmap_payload(sb);
+    free(sb);
+}
+
+static inline u64 vex_transient_alloc(bytes elemSize, const void *initData)
+{
+    return vex_secure_alloc_impl(elemSize, initData, true, true);
+}
+
+static inline void vex_transient_read(u64 handle, void *dst, bytes elemSize)
+{
+    vex_secure_read(handle, dst, elemSize);
+}
+
+static inline void vex_transient_write(u64 handle, const void *src, bytes elemSize)
+{
+    vex_secure_write(handle, src, elemSize);
+}
+
+static inline void vex_transient_burn(u64 handle)
+{
+    if (handle == (u64) 0u) {
+        return;
+    }
+    VexSecureBox *sb = (VexSecureBox*)(uintptr_t) handle;
+    vex_secure_unmap_payload(sb);
+}
+
+static inline void vex_transient_wipe(u64 handle)
+{
+    vex_secure_wipe(handle);
+}
+
+static inline bool vex_transient_is_alive(u64 handle)
+{
+    if (handle == (u64) 0u) {
+        return false;
+    }
+    VexSecureBox *sb = (VexSecureBox*)(uintptr_t) handle;
+    return (*sb).alive;
+}
+
+static inline bool vex_transient_is_locked(u64 handle)
+{
+    if (handle == (u64) 0u) {
+        return false;
+    }
+    VexSecureBox *sb = (VexSecureBox*)(uintptr_t) handle;
+    return (*sb).alive && (*sb).locked;
+}
+
+static inline bool vex_transient_equals(u64 aHandle, u64 bHandle)
+{
+    return vex_secure_equals(aHandle, bHandle);
+}
+
+static inline void vex_transient_free(u64 handle)
+{
+    vex_secure_free(handle);
 }
 
 /**

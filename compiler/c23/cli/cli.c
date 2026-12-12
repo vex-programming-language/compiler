@@ -292,6 +292,148 @@ static bool VexCli_resolveImportPath(VexCompilerArena *arena, string fromFile,
     return false;
 }
 
+static bool VexCli_resolveVexcPath(VexCompilerArena *arena, string fromFile,
+                                   readonly VexStrVec *stdlibDirs, VexStr relVexc, string *outPath)
+{
+    char cand[1024];
+    snprintf(cand, sizeof(cand), "%.*s", (i32) relVexc.len, relVexc.data);
+    if (VexCli_fileExists(cand)) {
+        *outPath = VexCli_dupStr(arena, cand);
+        return true;
+    }
+    string slash = fromFile ? strrchr(fromFile, '/') : nullptr;
+    if (slash) {
+        bytes dirLen = (bytes) (slash - fromFile);
+        snprintf(cand, sizeof(cand), "%.*s/%.*s",
+                 (i32) dirLen, fromFile, (i32) relVexc.len, relVexc.data);
+        if (VexCli_fileExists(cand)) {
+            *outPath = VexCli_dupStr(arena, cand);
+            return true;
+        }
+        snprintf(cand, sizeof(cand), "%.*s/extern/%.*s",
+                 (i32) dirLen, fromFile, (i32) relVexc.len, relVexc.data);
+        if (VexCli_fileExists(cand)) {
+            *outPath = VexCli_dupStr(arena, cand);
+            return true;
+        }
+        snprintf(cand, sizeof(cand), "%.*s/../extern/%.*s",
+                 (i32) dirLen, fromFile, (i32) relVexc.len, relVexc.data);
+        if (VexCli_fileExists(cand)) {
+            *outPath = VexCli_dupStr(arena, cand);
+            return true;
+        }
+    }
+    snprintf(cand, sizeof(cand), "extern/%.*s", (i32) relVexc.len, relVexc.data);
+    if (VexCli_fileExists(cand)) {
+        *outPath = VexCli_dupStr(arena, cand);
+        return true;
+    }
+    for (bytes s = 0u; s < (*stdlibDirs).count; s++) {
+        snprintf(cand, sizeof(cand), "%s/%.*s",
+                 (*stdlibDirs).items[s], (i32) relVexc.len, relVexc.data);
+        if (VexCli_fileExists(cand)) {
+            *outPath = VexCli_dupStr(arena, cand);
+            return true;
+        }
+        snprintf(cand, sizeof(cand), "%s/extern/%.*s",
+                 (*stdlibDirs).items[s], (i32) relVexc.len, relVexc.data);
+        if (VexCli_fileExists(cand)) {
+            *outPath = VexCli_dupStr(arena, cand);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool VexCli_loadVexcUnit(VexCompilerArena *arena, VexCliVexcTable *vt,
+                                VexFile **files, bytes *fileCount, bytes *fileCap,
+                                readonly VexStrVec *stdlibDirs,
+                                string vexcPath, VexStr alias, VexStr *outClassName)
+{
+    for (bytes i = 0u; i < (*vt).visiting.count; i++) {
+        if (strcmp((*vt).visiting.items[i], vexcPath) == 0) {
+            fprintf(stderr, "error: [VEXC-CYCLE]: circular .vexc dependency involving '%s'\n", vexcPath);
+            return false;
+        }
+    }
+    for (bytes i = 0u; i < (*vt).count; i++) {
+        if (strcmp((*vt).paths[i], vexcPath) == 0) {
+            if (outClassName) {
+                *outClassName = (*vt).units[i].className;
+            }
+            return true;
+        }
+    }
+
+    VexCompUnit unit;
+    if (!vex_compactor_read_file(arena, vexcPath, &unit)) {
+        return false;
+    }
+
+    bool prefixCollision = false;
+    for (bytes i = 0u; i < (*vt).count; i++) {
+        if (VexStr_equals((*vt).units[i].symbolPrefix, unit.symbolPrefix)) {
+            prefixCollision = true;
+            break;
+        }
+    }
+    if (prefixCollision && alias.len > 0u) {
+        bytes nl = unit.symbolPrefix.len + 1u + alias.len;
+        char *nbuf = (char *) VexCompilerArena_alloc(arena, nl + 1u);
+        memcpy(nbuf, unit.symbolPrefix.data, unit.symbolPrefix.len);
+        nbuf[unit.symbolPrefix.len] = '_';
+        memcpy(nbuf + unit.symbolPrefix.len + 1u, alias.data, alias.len);
+        nbuf[nl] = '\0';
+        unit.symbolPrefix.data = nbuf;
+        unit.symbolPrefix.len = nl;
+    }
+
+    VexStrVec_push(arena, &(*vt).visiting, vexcPath);
+    for (u32 d = 0u; d < unit.depCount; d++) {
+        if (unit.deps[d].kind == (u8) VEX_CDEP_VEXC) {
+            string depResolved = nullptr;
+            if (!VexCli_resolveVexcPath(arena, vexcPath, stdlibDirs, unit.deps[d].path, &depResolved)) {
+                fprintf(stderr, "error: [VEXC]: cannot resolve transitive .vexc dependency '%.*s' from '%s'\n",
+                        (i32) unit.deps[d].path.len, unit.deps[d].path.data, vexcPath);
+                (*vt).visiting.count = (*vt).visiting.count - 1u;
+                return false;
+            }
+            if (!VexCli_loadVexcUnit(arena, vt, files, fileCount, fileCap,
+                                     stdlibDirs, depResolved, unit.deps[d].alias, nullptr)) {
+                (*vt).visiting.count = (*vt).visiting.count - 1u;
+                return false;
+            }
+        }
+    }
+    (*vt).visiting.count = (*vt).visiting.count - 1u;
+
+    if ((*vt).count == (*vt).cap) {
+        bytes next = (*vt).cap > 0u ? (*vt).cap * 2u : 8u;
+        (*vt).units = (VexCompUnit *) VexCompilerArena_grow(
+            arena, (*vt).units, (*vt).cap * sizeof(VexCompUnit), next * sizeof(VexCompUnit));
+        (*vt).paths = (string *) VexCompilerArena_grow(
+            arena, (*vt).paths, (*vt).cap * sizeof(string), next * sizeof(string));
+        (*vt).cap = next;
+    }
+    (*vt).units[(*vt).count] = unit;
+    (*vt).paths[(*vt).count] = vexcPath;
+    (*vt).count = (*vt).count + 1u;
+
+    if (*fileCount == *fileCap) {
+        bytes next = *fileCap > 0u ? *fileCap * 2u : 32u;
+        *files = (VexFile *) VexCompilerArena_grow(
+            arena, *files, *fileCap * sizeof(VexFile), next * sizeof(VexFile));
+        *fileCap = next;
+    }
+    (discard) vex_compactor_to_vex_file(arena, &(*vt).units[(*vt).count - 1u],
+                                        vexcPath, alias, &(*files)[*fileCount]);
+    *fileCount = *fileCount + 1u;
+    if (outClassName) {
+        *outClassName = unit.className;
+    }
+    return true;
+}
+
 static fn VexCli_printUsage(void)
 {
     vex_note_cli_usage_vexc_lex_file_vex();
@@ -299,7 +441,8 @@ static fn VexCli_printUsage(void)
 
 static bool VexCli_compileObj(VexCompilerArena *arena, string srcPath, string hdrPath, string objPath,
                               string runtimeDir, string genDir,
-                              readonly VexStrVec *incDirs, bool isDebug, bool isSanitize, bool isSoftwareOnly, bool useLto)
+                              readonly VexStrVec *incDirs, bool isDebug, bool isSanitize,
+                              bool isSoftwareOnly, bool isForceVulkan, bool isForceMetal, bool useLto)
 {
     if (!VexCli_needsRebuild(srcPath, hdrPath, objPath)) {
         return true;
@@ -310,6 +453,10 @@ static bool VexCli_compileObj(VexCompilerArena *arena, string srcPath, string hd
     VexStrVec_push(arena, &args, "cc");
     VexStrVec_push(arena, &args, VexCli_endsWith(srcPath, ".m") ? "-std=gnu23" : "-std=c23");
     VexStrVec_push(arena, &args, isDebug ? "-O0" : "-O2");
+    if (!isDebug) {
+        VexStrVec_push(arena, &args, "-fno-math-errno");
+        VexStrVec_push(arena, &args, "-fno-trapping-math");
+    }
     if (useLto) {
         VexStrVec_push(arena, &args, "-flto=thin");
     }
@@ -319,6 +466,12 @@ static bool VexCli_compileObj(VexCompilerArena *arena, string srcPath, string hd
     }
     if (isSoftwareOnly) {
         VexStrVec_push(arena, &args, "-DVEX_SOFTWARE_ONLY");
+    }
+    if (isForceVulkan) {
+        VexStrVec_push(arena, &args, "-DVEX_FORCE_VULKAN");
+    }
+    if (isForceMetal) {
+        VexStrVec_push(arena, &args, "-DVEX_FORCE_METAL");
     }
     if (isSanitize) {
         VexStrVec_push(arena, &args, "-fsanitize=address,undefined");
@@ -409,9 +562,47 @@ i32 VexCli_run(int argc, char **argv)
         return ok ? 0 : 1;
     }
 
-    if (strcmp(cmd, "check") != 0 && strcmp(cmd, "emit") != 0 &&
-        strcmp(cmd, "build") != 0 && strcmp(cmd, "run") != 0 &&
-        strcmp(cmd, "footprint") != 0) {
+    if (strcmp(cmd, "dump") == 0) {
+        VexCompUnit unit;
+        bool ok = vex_compactor_read_file(&arena, argv[2], &unit);
+        if (ok) {
+            vex_compactor_dump(&unit, stdout);
+        }
+        VexCompilerArena_destroy(&arena);
+        return ok ? 0 : 1;
+    }
+
+    if (strcmp(cmd, "asm") == 0) {
+        VexCompUnit unit;
+        bool ok = vex_compactor_read_file(&arena, argv[2], &unit);
+        if (ok) {
+            FILE *out = stdout;
+            string outPath = nullptr;
+            for (int i = 3; i < argc; i++) {
+                if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
+                    outPath = argv[++i];
+                }
+            }
+            if (outPath) {
+                out = fopen(outPath, "wb");
+                if (!out) {
+                    fprintf(stderr, "vexc: cannot open '%s' for writing\n", outPath);
+                    VexCompilerArena_destroy(&arena);
+                    return 1;
+                }
+            }
+            ok = vex_compactor_emit_arm64_macos(&unit, out, true);
+            if (outPath) {
+                fclose(out);
+            }
+        }
+        VexCompilerArena_destroy(&arena);
+        return ok ? 0 : 1;
+    }
+
+    if (strcmp(cmd, "check") != 0 && strcmp(cmd, "compile") != 0 &&
+        strcmp(cmd, "emit") != 0 && strcmp(cmd, "build") != 0 &&
+        strcmp(cmd, "run") != 0 && strcmp(cmd, "footprint") != 0) {
         vex_err_cli_unknown_command(cmd);
         VexCli_printUsage();
         VexCompilerArena_destroy(&arena);
@@ -429,6 +620,8 @@ i32 VexCli_run(int argc, char **argv)
     bool isSanitize = false;
     bool isLib = false;
     bool isSoftwareOnly = false;
+    bool isForceVulkan = false;
+    bool isForceMetal = false;
     bool showSubstrate = (strcmp(cmd, "footprint") == 0);
 
     VexStrVec stdlibDirs;
@@ -495,6 +688,12 @@ i32 VexCli_run(int argc, char **argv)
                 isLib = true;
             } else if (strcmp(arg, "--software-only") == 0) {
                 isSoftwareOnly = true;
+            } else if (strcmp(arg, "--vulkan") == 0) {
+                isForceVulkan = true;
+                isForceMetal = false;
+            } else if (strcmp(arg, "--metal") == 0) {
+                isForceMetal = true;
+                isForceVulkan = false;
             } else if (strcmp(arg, "--substrate") == 0) {
                 showSubstrate = true;
             } else if (strcmp(arg, "--strict") == 0 || strcmp(arg, "-Werror") == 0) {
@@ -530,10 +729,21 @@ i32 VexCli_run(int argc, char **argv)
     VexFile *files = nullptr;
     bytes fileCount = 0u;
     bytes fileCap = 0u;
+    VexCliVexcTable vexcTab;
+    memset(&vexcTab, 0, sizeof(VexCliVexcTable));
     bool ok = true;
 
     for (bytes idx = 0u; idx < inputPaths.count && ok; idx++) {
         string path = inputPaths.items[idx];
+        if (VexCli_endsWith(path, ".vexc")) {
+            VexStr emptyAlias;
+            memset(&emptyAlias, 0, sizeof(VexStr));
+            if (!VexCli_loadVexcUnit(&arena, &vexcTab, &files, &fileCount, &fileCap,
+                                     &stdlibDirs, path, emptyAlias, nullptr)) {
+                ok = false;
+            }
+            continue;
+        }
         bytes srcLen = 0u;
         char *src = VexCli_readFile(&arena, path, &srcLen);
         if (!src) {
@@ -570,10 +780,29 @@ i32 VexCli_run(int argc, char **argv)
             fileCount = fileCount + 1u;
         }
 
-        readonly VexFile *curFile = &files[parsedIdx];
-
-        for (bytes impIdx = 0u; impIdx < (*curFile).importCount; impIdx++) {
-            VexImport imp = (*curFile).imports[impIdx];
+        bytes impTotal = files[parsedIdx].importCount;
+        for (bytes impIdx = 0u; impIdx < impTotal; impIdx++) {
+            VexImport imp = files[parsedIdx].imports[impIdx];
+            if (imp.isExtern) {
+                if (imp.isVexc) {
+                    string resolvedVexc = nullptr;
+                    if (VexCli_resolveVexcPath(&arena, path, &stdlibDirs, imp.path, &resolvedVexc)) {
+                        VexStr loadedCls;
+                        memset(&loadedCls, 0, sizeof(VexStr));
+                        if (VexCli_loadVexcUnit(&arena, &vexcTab, &files, &fileCount, &fileCap,
+                                                &stdlibDirs, resolvedVexc, imp.externAlias, &loadedCls)) {
+                            files[parsedIdx].imports[impIdx].resolvedClassName = loadedCls;
+                        } else {
+                            ok = false;
+                        }
+                    } else {
+                        fprintf(stderr, "%s:%u:1: error: [VEXC]: cannot resolve .vexc import '%.*s'\n",
+                                path, (u32)(imp.line), (i32) imp.path.len, imp.path.data);
+                        ok = false;
+                    }
+                }
+                continue;
+            }
             if (VexCli_isBuiltinSkip(imp.className)) {
                 continue;
             }
@@ -602,7 +831,7 @@ i32 VexCli_run(int argc, char **argv)
     if (ok) {
         static readonly string preludeNames[] = {
             "Primitive", "Annotation", "Array", "Atomic", "Final", "Future",
-            "Lazy", "Mail", "Maybe", "Parallel", "Probable", "Reactive", "Sync", "Virtual",
+            "Lazy", "Mail", "Maybe", "Parallel", "Probable", "Reactive", "Secure", "Sync", "Transient", "Virtual",
         };
         bytes preludeCount = sizeof(preludeNames) / sizeof(preludeNames[0]);
         string primDir = nullptr;
@@ -690,13 +919,14 @@ i32 VexCli_run(int argc, char **argv)
 
     VexMirProgram mir;
     memset(&mir, 0, sizeof(VexMirProgram));
+    bool overseerOk = ok;
     if (ok) {
         bool docOk = vex_doctor_check(&overseer, &mir);
         bool chkOk = vex_check_program(&overseer, &arena, files, fileCount);
         ok = docOk && chkOk;
     }
 
-    if (ok && showSubstrate) {
+    if ((ok || (overseerOk && strcmp(cmd, "footprint") == 0)) && showSubstrate) {
         SubstrateReport subRep;
         if (Substrate_analyze(&subRep, &arena, &overseer)) {
             Substrate_printReport(&subRep, stdout);
@@ -706,11 +936,32 @@ i32 VexCli_run(int argc, char **argv)
     if (ok && strcmp(cmd, "footprint") == 0) {
     } else if (ok && strcmp(cmd, "check") == 0) {
         printf("vexc: checked %zu file(s) -- OK\n", fileCount);
+    } else if (ok && strcmp(cmd, "compile") == 0) {
+        VexCompUnit unit;
+        ok = vex_compactor_pack_file(&arena, &overseer, &mir, &files[0], &unit);
+        if (ok) {
+            char defOut[512];
+            string dst = outArg;
+            if (!dst) {
+                snprintf(defOut, sizeof(defOut), "%.*s.vexc",
+                         (i32) files[0].className.len, files[0].className.data);
+                dst = defOut;
+            }
+            ok = vex_compactor_write_file(&arena, &unit, dst);
+            if (ok) {
+                printf("vexc: compacted '%.*s' (%u names, %u methods) to '%s'\n",
+                       (i32) unit.className.len, unit.className.data,
+                       unit.nameCount, unit.methodCount, dst);
+            }
+        }
     } else if (ok && strcmp(cmd, "emit") == 0) {
         string dir = outArg ? outArg : (emitDir ? emitDir : "build/gen");
         VexCli_mkdirRecursive(dir);
         ok = vex_emit_gpu_program(&overseer, &arena, files, fileCount, dir, isSoftwareOnly) &&
              vex_emit_c_program(&overseer, &mir, &arena, files, fileCount, dir, isDebug, isLib);
+        for (bytes vi = 0u; vi < vexcTab.count && ok; vi++) {
+            ok = vex_compactor_emit_c(&vexcTab.units[vi], dir, files[0].isFromVexc && vi == 0u);
+        }
         if (ok) {
             printf("vexc: emitted C23 for %zu file(s) into '%s'\n", fileCount, dir);
         }
@@ -718,22 +969,26 @@ i32 VexCli_run(int argc, char **argv)
         string bin = outArg ? outArg : (isLib ? "build/libvex.a" : "build/vex_out");
         string genDir = emitDir ? emitDir : "build/gen";
         bool useLto = !isDebug && !isLib;
-        string defaultODir = isSoftwareOnly ? (useLto ? "build/obj/rel_lto_sw" : "build/obj/rel_sw")
-                                            : (useLto ? "build/obj/rel_lto" : "build/obj/rel");
+        string backendTag = isSoftwareOnly ? "_sw" : (isForceVulkan ? "_vk" : (isForceMetal ? "_mtl" : ""));
+        string baseProfile = useLto ? "rel_lto" : "rel";
         if (isDebug && isSanitize) {
-            defaultODir = isSoftwareOnly ? "build/obj/dbg_san_sw" : "build/obj/dbg_san";
+            baseProfile = "dbg_san";
         } else if (isDebug) {
-            defaultODir = isSoftwareOnly ? "build/obj/dbg_sw" : "build/obj/dbg";
+            baseProfile = "dbg";
         } else if (isSanitize) {
-            defaultODir = isSoftwareOnly ? (useLto ? "build/obj/rel_lto_san_sw" : "build/obj/rel_san_sw")
-                                         : (useLto ? "build/obj/rel_lto_san" : "build/obj/rel_san");
+            baseProfile = useLto ? "rel_lto_san" : "rel_san";
         }
-        string oDir = objDir ? objDir : defaultODir;
+        char defaultODirBuf[128];
+        snprintf(defaultODirBuf, sizeof(defaultODirBuf), "build/obj/%s%s", baseProfile, backendTag);
+        string oDir = objDir ? objDir : defaultODirBuf;
         VexCli_mkdirRecursive(genDir);
         VexCli_mkdirRecursive(oDir);
 
         ok = vex_emit_gpu_program(&overseer, &arena, files, fileCount, genDir, isSoftwareOnly) &&
              vex_emit_c_program(&overseer, &mir, &arena, files, fileCount, genDir, isDebug, isLib);
+        for (bytes vi = 0u; vi < vexcTab.count && ok; vi++) {
+            ok = vex_compactor_emit_c(&vexcTab.units[vi], genDir, files[0].isFromVexc && vi == 0u);
+        }
         if (ok) {
             VexStrVec objFiles;
             memset(&objFiles, 0, sizeof(VexStrVec));
@@ -747,7 +1002,8 @@ i32 VexCli_run(int argc, char **argv)
             if (!VexCli_compileObj(&arena, VexCli_dupStr(&arena, rtSrc),
                                    VexCli_dupStr(&arena, rtHdr),
                                    VexCli_dupStr(&arena, rtObj),
-                                   runtimeDir, genDir, &incDirs, isDebug, isSanitize, isSoftwareOnly, useLto)) {
+                                   runtimeDir, genDir, &incDirs, isDebug, isSanitize,
+                                   isSoftwareOnly, isForceVulkan, isForceMetal, useLto)) {
                 ok = false;
             } else {
                 VexStrVec_push(&arena, &objFiles, VexCli_dupStr(&arena, rtObj));
@@ -757,20 +1013,24 @@ i32 VexCli_run(int argc, char **argv)
                 if (VexCli_isBuiltinSkip(files[i].className)) {
                     continue;
                 }
+                VexStr genName = files[i].vexcSymbolPrefix.len > 0u
+                                     ? files[i].vexcSymbolPrefix
+                                     : files[i].className;
                 char cPath[1024];
                 char hPath[1024];
                 char oPath[1024];
                 snprintf(cPath, sizeof(cPath), "%s/vex_gen_%.*s.c",
-                         genDir, (i32) files[i].className.len, files[i].className.data);
+                         genDir, (i32) genName.len, genName.data);
                 snprintf(hPath, sizeof(hPath), "%s/vex_gen_%.*s.h",
-                         genDir, (i32) files[i].className.len, files[i].className.data);
+                         genDir, (i32) genName.len, genName.data);
                 snprintf(oPath, sizeof(oPath), "%s/vex_gen_%.*s.o",
-                         oDir, (i32) files[i].className.len, files[i].className.data);
+                         oDir, (i32) genName.len, genName.data);
                 string cDup = VexCli_dupStr(&arena, cPath);
                 string hDup = VexCli_dupStr(&arena, hPath);
                 string oDup = VexCli_dupStr(&arena, oPath);
                 if (!VexCli_compileObj(&arena, cDup, hDup, oDup, runtimeDir, genDir,
-                                       &incDirs, isDebug, isSanitize, isSoftwareOnly, useLto)) {
+                                       &incDirs, isDebug, isSanitize,
+                                       isSoftwareOnly, isForceVulkan, isForceMetal, useLto)) {
                     ok = false;
                     break;
                 }
@@ -782,7 +1042,8 @@ i32 VexCli_run(int argc, char **argv)
                 snprintf(oPath, sizeof(oPath), "%s/ext_%zu.o", oDir, i);
                 string oDup = VexCli_dupStr(&arena, oPath);
                 if (!VexCli_compileObj(&arena, ccFiles.items[i], rtHdr, oDup, runtimeDir, genDir,
-                                       &incDirs, isDebug, isSanitize, isSoftwareOnly, useLto)) {
+                                       &incDirs, isDebug, isSanitize,
+                                       isSoftwareOnly, isForceVulkan, isForceMetal, useLto)) {
                     ok = false;
                     break;
                 }

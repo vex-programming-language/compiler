@@ -93,7 +93,6 @@ typedef struct VexMirMethod {
     readonly VexFile   *file;
     readonly VexMethod *method;
     VexCfg              cfg;
-    bool                isAssert;
     VexMirCheckOp      *checks;
     bytes               checkCount;
     bytes               checkCap;
@@ -135,11 +134,10 @@ fn vex_mir_init(VexMirProgram *prog, VexCompilerArena *arena);
  * @param file     owning class AST file
  * @param method   method AST node
  * @param cfg      method control-flow graph
- * @param isAssert true if enclosing method or class carries #assert
  * @return pointer to the newly appended MIR method record
  */
 VexMirMethod *vex_mir_add_method(VexMirProgram *prog, readonly VexFile *file,
-                                 readonly VexMethod *method, VexCfg cfg, bool isAssert);
+                                 readonly VexMethod *method, VexCfg cfg);
 
 /**
  * Records a Doctor proof verdict for a check obligation on an AST node.

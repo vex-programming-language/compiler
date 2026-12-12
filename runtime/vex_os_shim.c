@@ -10,6 +10,11 @@
 
 #if defined(__APPLE__)
 #include <stdlib.h>
+#elif defined(__linux__)
+#include <sys/random.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#include <bcrypt.h>
 #endif
 
 u64 vex_os_arena_create(bytes byteBudget, bytes maxPages)
@@ -605,13 +610,47 @@ u32 vex_os_cpu_count(void)
     return n > 0 ? (u32) n : 1u;
 }
 
+bool vex_os_random_bytes(VexSlice_u8 buf)
+{
+    if (buf.len == 0u) {
+        return true;
+    }
+    if (!buf.ptr) {
+        return false;
+    }
+#if defined(__APPLE__)
+    arc4random_buf(buf.ptr, (size_t) buf.len);
+    return true;
+#elif defined(__linux__)
+    bytes filled = 0u;
+    while (filled < buf.len) {
+        ssize_t n = getrandom(buf.ptr + filled, (size_t) (buf.len - filled), 0u);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+        if (n == 0) {
+            return false;
+        }
+        filled = filled + (bytes) n;
+    }
+    return true;
+#elif defined(_WIN32)
+    NTSTATUS st = BCryptGenRandom(NULL, (PUCHAR) buf.ptr, (ULONG) buf.len, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    return st >= 0;
+#else
+    return false;
+#endif
+}
+
 u64 vex_os_random_u64(void)
 {
     u64 val = 0u;
-#if defined(__APPLE__)
-    arc4random_buf(&val, sizeof(val));
-#else
-    val = 0x9E3779B97F4A7C15ULL;
-#endif
+    VexSlice_u8 slice = { (u8*) &val, (bytes) sizeof(val) };
+    if (!vex_os_random_bytes(slice)) {
+        return 0u;
+    }
     return val;
 }

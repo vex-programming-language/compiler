@@ -23,6 +23,10 @@ add_executable(vexc
     compiler/c23/check/check_expr.c
     compiler/c23/check/check.c
     compiler/c23/substrate/substrate.c
+    compiler/c23/compactor/compactor_write.c
+    compiler/c23/compactor/compactor_read.c
+    compiler/c23/compactor/compactor_emit.c
+    compiler/c23/compactor/vex_emit_arm64_macos.c
     compiler/c23/emit/emit_gpu.c
     compiler/c23/emit/emit_c_types.c
     compiler/c23/emit/emit_c_expr.c

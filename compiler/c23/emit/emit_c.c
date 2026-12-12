@@ -286,6 +286,15 @@ static fn VexEmit_tryHoistDiscreteFor(VexEmitCtx *ctx, readonly VexStmt *s)
     fprintf(out, "    struct _vex_par_ctx_%u *_vex_c = (struct _vex_par_ctx_%u *) _vex_ud;\n", id, id);
     if (!hasField) {
         fputs("    (void) _vex_c;\n", out);
+    } else {
+        for (bytes i = 0u; i < (*tm).paramCount; i++) {
+            if (i == gidIdx) {
+                continue;
+            }
+            fputs("    const ", out);
+            VexEmit_typeSpec(ctx, out, (*tm).params[i].typeName, (*tm).params[i].isSlice);
+            fprintf(out, " _vex_a%zu = (*_vex_c).a%zu;\n", i, i);
+        }
     }
     fputs("    for (u32 _vex_gid = _vex_s; _vex_gid < _vex_e; _vex_gid = _vex_gid + 1u) {\n", out);
     fprintf(out, "        %.*s_%.*s(",
@@ -298,7 +307,7 @@ static fn VexEmit_tryHoistDiscreteFor(VexEmitCtx *ctx, readonly VexStmt *s)
         if (i == gidIdx) {
             fputs("_vex_gid", out);
         } else {
-            fprintf(out, "(*_vex_c).a%zu", i);
+            fprintf(out, "_vex_a%zu", i);
         }
     }
     fputs(");\n    }\n}\n\n", out);
@@ -1056,7 +1065,7 @@ static bool VexEmit_isSafeExternHeader(VexStr h)
 static fn VexEmit_emitMethodBody(VexEmitCtx *ctx, FILE *cf, readonly VexFile *f,
                                  VexStr clsName, readonly VexMethod *m, bool isStaticInline)
 {
-    if ((*m).isIntrinsic || (*m).isAbstract) {
+    if ((*m).isIntrinsic || (*m).isExtern || (*m).isAbstract) {
         return;
     }
     fprintf(cf, "#line %u \"", (*m).line);
@@ -1134,6 +1143,9 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, readonly VexMirProgram *mi
                             const VexGenericInst *insts, bytes instCount, bool isDebug)
 {
     readonly VexFile *f = &files[fileIdx];
+    if ((*f).isFromVexc) {
+        return true;
+    }
     char hPath[512];
     char cPath[512];
     int hLen = snprintf(hPath, sizeof(hPath), "%s/vex_gen_%.*s.h",
@@ -1177,13 +1189,38 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, readonly VexMirProgram *mi
     }
 
     for (bytes i = 0u; i < (*f).importCount; i++) {
-        if (VexEmit_isBuiltinIntrinsicClass((*f).imports[i].className)) {
+        readonly VexImport *imp = &(*f).imports[i];
+        if ((*imp).isExtern) {
+            if ((*imp).isVexc) {
+                readonly VexFile *ic = vex_overseer_find_class(ov, (*imp).externAlias);
+                if (!ic && (*imp).resolvedClassName.len > 0u) {
+                    ic = vex_overseer_find_class(ov, (*imp).resolvedClassName);
+                }
+                if (ic) {
+                    VexStr incName = (*ic).vexcSymbolPrefix.len > 0u ? (*ic).vexcSymbolPrefix : (*ic).className;
+                    fprintf(hf, "#include \"vex_gen_%.*s.h\"\n",
+                            (i32) incName.len, incName.data);
+                }
+            } else if ((*imp).path.len >= 2u &&
+                       (((*imp).path.data[(*imp).path.len - 2u] == '.' && (*imp).path.data[(*imp).path.len - 1u] == 'h') ||
+                        ((*imp).path.len >= 4u && memcmp((*imp).path.data + (*imp).path.len - 4u, ".hpp", 4u) == 0))) {
+                if (!VexEmit_isSafeExternHeader((*imp).path)) {
+                    vex_err_ffi_001_unsafe_extern_header(VexStr_fromParts((*imp).path.data, (bytes)((i32) (*imp).path.len)));
+                    fclose(hf);
+                    return false;
+                }
+                fprintf(hf, "#include <%.*s>\n",
+                        (i32) (*imp).path.len, (*imp).path.data);
+            }
             continue;
         }
-        VexStr incName = (*f).imports[i].className;
+        if (VexEmit_isBuiltinIntrinsicClass((*imp).className)) {
+            continue;
+        }
+        VexStr incName = (*imp).className;
         readonly VexFile *ic = vex_overseer_find_class(ov, incName);
         if (ic) {
-            incName = (*ic).className;
+            incName = (*ic).vexcSymbolPrefix.len > 0u ? (*ic).vexcSymbolPrefix : (*ic).className;
         }
         fprintf(hf, "#include \"vex_gen_%.*s.h\"\n",
                 (i32) incName.len, incName.data);
@@ -1372,7 +1409,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, readonly VexMirProgram *mi
                 VexEmit_emitAbstractVTableAndHandle(&ctx, hf, f, insts[gi].mangledName);
             }
             for (bytes m = 0u; m < (*f).methodCount; m++) {
-                if ((*f).methods[m].isPrivate || (*f).methods[m].isIntrinsic || (*f).methods[m].isAbstract) {
+                if ((*f).methods[m].isPrivate || (*f).methods[m].isIntrinsic || (*f).methods[m].isExtern || (*f).methods[m].isAbstract) {
                     continue;
                 }
                 VexEmit_methodSigCtx(&ctx, hf, insts[gi].mangledName, &(*f).methods[m]);
@@ -1404,13 +1441,13 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, readonly VexMirProgram *mi
             ctx.substArgCount = insts[gi].typeArgCount;
             ctx.activeMangledClass = insts[gi].mangledName;
             for (bytes m = 0u; m < (*f).methodCount; m++) {
-                if (!(*f).methods[m].isIntrinsic &&
+                if (!(*f).methods[m].isIntrinsic && !(*f).methods[m].isExtern &&
                     (!(*f).methods[m].isPrivate || vex_overseer_is_method_live(ov, fileIdx, m))) {
                     VexEmit_hoistStmtLambdas(&ctx, (*f).methods[m].body, (*f).methods[m].bodyCount);
                 }
             }
             for (bytes m = 0u; m < (*f).methodCount; m++) {
-                if (!(*f).methods[m].isPrivate || (*f).methods[m].isIntrinsic ||
+                if (!(*f).methods[m].isPrivate || (*f).methods[m].isIntrinsic || (*f).methods[m].isExtern ||
                     !vex_overseer_is_method_live(ov, fileIdx, m)) {
                     continue;
                 }
@@ -1453,6 +1490,8 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, readonly VexMirProgram *mi
                 (i32) (*mv).name.len, (*mv).name.data);
         if (VexStr_equalsC((*mv).typeName, "color") && (*(*mv).init).kind == VEX_EXPR_INT) {
             VexEmit_emitColorFromIntLit(hf, (*mv).init);
+        } else if (vex_prim_is_bits((*mv).typeName)) {
+            VexEmit_emitBitCastExpr(&ctx, (*mv).typeName, (*mv).init);
         } else {
             VexEmit_expr(&ctx, (*mv).init);
         }
@@ -1468,7 +1507,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, readonly VexMirProgram *mi
 
     for (bytes i = 0u; i < (*f).methodCount; i++) {
         readonly VexMethod *m = &(*f).methods[i];
-        if ((*m).isPrivate || (*m).isIntrinsic || (*m).isAbstract || !vex_overseer_is_method_live(ov, fileIdx, i)) {
+        if ((*m).isPrivate || (*m).isIntrinsic || (*m).isExtern || (*m).isAbstract || !vex_overseer_is_method_live(ov, fileIdx, i)) {
             continue;
         }
         if (!(*m).isConstruct && ((*m).isGetter || (*m).isSetter)) {
@@ -1480,7 +1519,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, readonly VexMirProgram *mi
     ctx.out = hf;
     for (bytes i = 0u; i < (*f).methodCount; i++) {
         readonly VexMethod *m = &(*f).methods[i];
-        if ((*m).isPrivate || (*m).isIntrinsic || (*m).isAbstract || (*m).isConstruct ||
+        if ((*m).isPrivate || (*m).isIntrinsic || (*m).isExtern || (*m).isAbstract || (*m).isConstruct ||
             !vex_overseer_is_method_live(ov, fileIdx, i)) {
             continue;
         }
@@ -1583,6 +1622,8 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, readonly VexMirProgram *mi
             if (!(*f).modVars[i].isSlice && VexStr_equalsC((*f).modVars[i].typeName, "color") &&
                 (*(*f).modVars[i].init).kind == VEX_EXPR_INT) {
                 VexEmit_emitColorFromIntLit(cf, (*f).modVars[i].init);
+            } else if (!(*f).modVars[i].isSlice && vex_prim_is_bits((*f).modVars[i].typeName)) {
+                VexEmit_emitBitCastExpr(&ctx, (*f).modVars[i].typeName, (*f).modVars[i].init);
             } else {
                 VexEmit_expr(&ctx, (*f).modVars[i].init);
             }
@@ -1596,7 +1637,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, readonly VexMirProgram *mi
     }
 
     for (bytes i = 0u; i < (*f).methodCount; i++) {
-        if (!(*f).methods[i].isPrivate || (*f).methods[i].isIntrinsic || (*f).methods[i].isAbstract ||
+        if (!(*f).methods[i].isPrivate || (*f).methods[i].isIntrinsic || (*f).methods[i].isExtern || (*f).methods[i].isAbstract ||
             !vex_overseer_is_method_live(ov, fileIdx, i)) {
             continue;
         }
@@ -1606,7 +1647,7 @@ static bool VexEmit_oneFile(readonly VexOverseer *ov, readonly VexMirProgram *mi
     fputc('\n', cf);
 
     for (bytes i = 0u; i < (*f).methodCount; i++) {
-        if (!(*f).methods[i].isIntrinsic && vex_overseer_is_method_live(ov, fileIdx, i)) {
+        if (!(*f).methods[i].isIntrinsic && !(*f).methods[i].isExtern && vex_overseer_is_method_live(ov, fileIdx, i)) {
             VexEmit_hoistStmtLambdas(&ctx, (*f).methods[i].body, (*f).methods[i].bodyCount);
         }
     }

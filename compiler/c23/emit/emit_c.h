@@ -99,6 +99,7 @@ fn VexEmit_condExpr(VexEmitCtx *ctx, readonly VexExpr *e);
 fn VexEmit_emitAsAny(VexEmitCtx *ctx, readonly VexExpr *arg);
 fn VexEmit_emitAtomicLValue(VexEmitCtx *ctx, readonly VexExpr *e);
 fn VexEmit_emitBaseChain(readonly VexEmitCtx *ctx, FILE *out, readonly VexFile *cls, VexStr field);
+fn VexEmit_emitBitCastExpr(VexEmitCtx *ctx, VexStr dstTy, readonly VexExpr *srcExpr);
 fn VexEmit_emitColorFromIntLit(FILE *out, readonly VexExpr *e);
 fn VexEmit_emitExprUnwrapped(VexEmitCtx *ctx, readonly VexExpr *e);
 fn VexEmit_emitMethodCName(readonly VexEmitCtx *ctx, FILE *out, VexStr clsName,

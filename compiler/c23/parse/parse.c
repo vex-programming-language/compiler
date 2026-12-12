@@ -354,6 +354,10 @@ static fn VexParser_paramList(VexParser *p, VexMethod *m)
                         AnnotationId aid = Annotation_findId(VexParser_tokStr(at));
                         if (aid == ANNOT_NOTNULL) {
                             param.isNotNull = true;
+                        } else if (aid == ANNOT_NONZERO) {
+                            param.isNonZero = true;
+                        } else if (aid == ANNOT_ABSOLUTE) {
+                            param.isAbsolute = true;
                         } else if (aid == ANNOT_FINAL) {
                             param.isFinal = true;
                         } else if (aid == ANNOT_HANDLE) {
@@ -651,6 +655,10 @@ static fn VexParser_fieldBlock(VexParser *p, VexFile *f)
                     fld.isFinal = true;
                 } else if (aid == ANNOT_NOTNULL) {
                     fld.isNotNull = true;
+                } else if (aid == ANNOT_NONZERO) {
+                    fld.isNonZero = true;
+                } else if (aid == ANNOT_ABSOLUTE) {
+                    fld.isAbsolute = true;
                 }
             }
             if (VexParser_check(p, VEX_TOK_KW_ATOMIC) && VexParser_peekAt(p, 1u).kind != VEX_TOK_LT) {
@@ -795,6 +803,36 @@ static bool VexParser_isSafeExternHeader(VexStr h)
     return true;
 }
 
+static VexStr VexParser_pathStem(VexStr path)
+{
+    bytes start = 0u;
+    for (bytes i = 0u; i < path.len; i++) {
+        if (path.data[i] == '/') {
+            start = i + 1u;
+        }
+    }
+    bytes end = path.len;
+    for (bytes i = path.len; i > start; i--) {
+        if (path.data[i - 1u] == '.') {
+            end = i - 1u;
+            break;
+        }
+    }
+    VexStr stem;
+    stem.data = path.data + start;
+    stem.len = end > start ? (end - start) : 0u;
+    return stem;
+}
+
+static bool VexParser_endsWithC(VexStr s, string suf)
+{
+    bytes slen = strlen(suf);
+    if (s.len < slen) {
+        return false;
+    }
+    return memcmp(s.data + (s.len - slen), suf, slen) == 0;
+}
+
 static fn VexParser_externBlock(VexParser *p, VexFile *f)
 {
     VexToken kw = VexParser_expect(p, VEX_TOK_KW_EXTERN, "expected 'extern'");
@@ -894,7 +932,8 @@ VexAnnotUse VexParser_parseAnnotationUse(VexParser *p)
         i32 depth = 1;
         bool sawTok = false;
         while (depth > 0 && !VexParser_check(p, VEX_TOK_EOF)) {
-            VexTokenKind k = VexParser_advance(p).kind;
+            VexToken argTok = VexParser_advance(p);
+            VexTokenKind k = argTok.kind;
             if (k == VEX_TOK_LPAREN) {
                 depth = depth + 1;
                 sawTok = true;
@@ -903,6 +942,9 @@ VexAnnotUse VexParser_parseAnnotationUse(VexParser *p)
             } else if (k == VEX_TOK_COMMA && depth == 1) {
                 use.argCount = use.argCount + 1u;
             } else if (depth == 1) {
+                if (!sawTok && use.argCount == 0u && k == VEX_TOK_IDENT) {
+                    use.firstArg = VexParser_tokStr(argTok);
+                }
                 sawTok = true;
             }
         }
@@ -1055,6 +1097,9 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
 
         bool isOverride = false;
         bool isIntrinsic = false;
+        bool isExtern = false;
+        VexStr externAlias;
+        memset(&externAlias, 0, sizeof(VexStr));
         bool isGetter = false;
         bool isSetter = false;
         bool isPrivate = false;
@@ -1064,7 +1109,6 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
         bool isAtomic = false;
         bool isHotcode = false;
         bool isDiscrete = false;
-        bool isAssert = false;
         bool isNotNull = false;
         bool isPrimitive = false;
         bool isScalar = false;
@@ -1082,11 +1126,15 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
                 isOverride = true;
             } else if (VexParser_check(p, VEX_TOK_DIR_ANNOTATION)) {
                 VexAnnotUse use = VexParser_parseAnnotationUse(p);
+                if (use.owner.len == 0u && VexStr_equalsC(use.name, "extern")) {
+                    isExtern = true;
+                    externAlias = use.firstArg;
+                    continue;
+                }
                 VexParser_pushAnnot(arena, &mAnnots, &mAnnotCount, use);
                 switch (Annotation_findId(use.name)) {
                     case ANNOT_HOTCODE:   isHotcode = true; break;
                     case ANNOT_DISCRETE:  isDiscrete = true; break;
-                    case ANNOT_ASSERT:    isAssert = true; break;
                     case ANNOT_NOTNULL:   isNotNull = true; break;
                     case ANNOT_FINAL:
                     case ANNOT_SEALED:    isFinal = true; break;
@@ -1133,7 +1181,6 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
             m.isInternal = isInternal;
             m.isHotcode = isHotcode;
             m.isDiscrete = isDiscrete;
-            m.isAssert = isAssert;
             m.annots = mAnnots;
             m.annotCount = mAnnotCount;
             m.line = kw.line;
@@ -1163,7 +1210,6 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
             nested.isFinal = isFinal;
             nested.isHotcode = isHotcode;
             nested.isDiscrete = isDiscrete;
-            nested.isAssert = isAssert;
             nested.isPrimitive = isPrimitive;
             nested.isScalar = isScalar;
             nested.isCloseable = isCloseable;
@@ -1227,18 +1273,27 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
             m.isFinal = isFinal;
             m.isOverride = isOverride;
             m.isIntrinsic = isIntrinsic;
+            m.isExtern = isExtern;
+            m.externAlias = externAlias;
             m.isPrimitive = isPrimitive;
             m.isGetter = isGetter;
             m.isSetter = isSetter;
             m.isHotcode = isHotcode;
             m.isDiscrete = isDiscrete;
-            m.isAssert = isAssert;
             m.isNotNull = isNotNull;
             m.annots = mAnnots;
             m.annotCount = mAnnotCount;
             m.line = nm.line;
             VexParser_paramList(p, &m);
-            if (isIntrinsic) {
+            if (isExtern) {
+                if (VexParser_match(p, VEX_TOK_SEMI)) {
+                    m.body = nullptr;
+                    m.bodyCount = 0u;
+                } else {
+                    VexParser_error(p, VexParser_peek(p), "[EXTERN]: #extern method must be bodyless and end with ';'");
+                    m.body = VexParser_blockStmts(p, &m.bodyCount);
+                }
+            } else if (isIntrinsic) {
                 if (VexParser_match(p, VEX_TOK_SEMI)) {
                     m.body = nullptr;
                     m.bodyCount = 0u;
@@ -1284,18 +1339,27 @@ static fn VexParser_parseClassBody(VexParser *p, VexFile *rootFile, VexFile *out
                 m.isFinal = isFinal;
                 m.isOverride = isOverride;
                 m.isIntrinsic = isIntrinsic;
+                m.isExtern = isExtern;
+                m.externAlias = externAlias;
                 m.isPrimitive = isPrimitive;
                 m.isGetter = isGetter;
                 m.isSetter = isSetter;
                 m.isHotcode = isHotcode;
                 m.isDiscrete = isDiscrete;
-                m.isAssert = isAssert;
                 m.isNotNull = isNotNull;
                 m.annots = mAnnots;
                 m.annotCount = mAnnotCount;
                 m.line = ty.line;
                 VexParser_paramList(p, &m);
-                if (isIntrinsic) {
+                if (isExtern) {
+                    if (VexParser_match(p, VEX_TOK_SEMI)) {
+                        m.body = nullptr;
+                        m.bodyCount = 0u;
+                    } else {
+                        VexParser_error(p, VexParser_peek(p), "[EXTERN]: #extern method must be bodyless and end with ';'");
+                        m.body = VexParser_blockStmts(p, &m.bodyCount);
+                    }
+                } else if (isIntrinsic) {
                     if (VexParser_match(p, VEX_TOK_SEMI)) {
                         m.body = nullptr;
                         m.bodyCount = 0u;
@@ -1399,10 +1463,34 @@ bool vex_parse_file(VexCompilerArena *arena, readonly VexTokenList *tokens,
             VexImport imp;
             memset(&imp, 0, sizeof(VexImport));
             imp.line = VexParser_peek(&p).line;
-            imp.path = VexParser_dottedPath(&p, &imp.className);
-            while (VexParser_match(&p, VEX_TOK_COLON_COLON)) {
-                VexToken nseg = VexParser_expect(&p, VEX_TOK_IDENT, "expected nested class name after '::'");
-                imp.className = VexParser_tokStr(nseg);
+            bool isExtImp = false;
+            if (VexParser_check(&p, VEX_TOK_DIR_ANNOTATION) && VexStr_equalsC(VexParser_tokStr(VexParser_peek(&p)), "#extern")) {
+                (discard) VexParser_advance(&p);
+                isExtImp = true;
+            } else if (VexParser_match(&p, VEX_TOK_KW_EXTERN)) {
+                isExtImp = true;
+            }
+            if (isExtImp) {
+                imp.isExtern = true;
+                VexToken pathTok = VexParser_expect(&p, VEX_TOK_STRING, "expected quoted path after '#import #extern'");
+                imp.path = VexParser_stripQuotes(pathTok);
+                if (!VexParser_isSafeExternHeader(imp.path)) {
+                    VexParser_error(&p, pathTok, "[FFI-001]: invalid extern import path");
+                }
+                imp.isVexc = VexParser_endsWithC(imp.path, ".vexc");
+                if (VexParser_match(&p, VEX_TOK_COLON_COLON)) {
+                    VexToken aliasTok = VexParser_expect(&p, VEX_TOK_IDENT, "expected alias identifier after '::'");
+                    imp.externAlias = VexParser_tokStr(aliasTok);
+                } else {
+                    imp.externAlias = VexParser_pathStem(imp.path);
+                }
+                imp.className = imp.externAlias;
+            } else {
+                imp.path = VexParser_dottedPath(&p, &imp.className);
+                while (VexParser_match(&p, VEX_TOK_COLON_COLON)) {
+                    VexToken nseg = VexParser_expect(&p, VEX_TOK_IDENT, "expected nested class name after '::'");
+                    imp.className = VexParser_tokStr(nseg);
+                }
             }
             (discard) VexParser_match(&p, VEX_TOK_SEMI);
             (*out).imports = (VexImport*) VexCompilerArena_grow(
@@ -1417,7 +1505,6 @@ bool vex_parse_file(VexCompilerArena *arena, readonly VexTokenList *tokens,
             switch (Annotation_findId(use.name)) {
                 case ANNOT_HOTCODE:   (*out).isHotcode = true; break;
                 case ANNOT_DISCRETE:  (*out).isDiscrete = true; break;
-                case ANNOT_ASSERT:    (*out).isAssert = true; break;
                 case ANNOT_FINAL:
                 case ANNOT_SEALED:    (*out).isFinal = true; break;
                 case ANNOT_PRIMITIVE: (*out).isPrimitive = true; break;

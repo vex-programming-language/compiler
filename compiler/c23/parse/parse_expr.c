@@ -138,7 +138,54 @@ static VexExpr *VexParser_primary(VexParser *p)
     }
     if (VexParser_match(p, VEX_TOK_STRING)) {
         VexExpr *e = VexParser_allocExpr(p, VEX_EXPR_STRING, t);
-        (*e).as.lit = VexParser_tokStr(t);
+        VexStr first = VexParser_tokStr(t);
+        if (!VexParser_check(p, VEX_TOK_STRING)) {
+            (*e).as.lit = first;
+            return e;
+        }
+        bytes segCount = 1u;
+        bytes segCap = 8u;
+        VexStr *segs = (VexStr*) VexCompilerArena_alloc((*p).arena, segCap * sizeof(VexStr));
+        segs[0] = first;
+        while (VexParser_check(p, VEX_TOK_STRING)) {
+            VexToken nxt = VexParser_advance(p);
+            if (segCount == segCap) {
+                bytes nextCap = segCap * 2u;
+                segs = (VexStr*) VexCompilerArena_grow(
+                    (*p).arena, segs, segCap * sizeof(VexStr), nextCap * sizeof(VexStr));
+                segCap = nextCap;
+            }
+            segs[segCount] = VexParser_tokStr(nxt);
+            segCount = segCount + 1u;
+        }
+        bytes totalLen = 2u + (segCount - 1u) * 2u;
+        for (bytes si = 0u; si < segCount; si++) {
+            if (segs[si].len >= 2u) {
+                totalLen = totalLen + (segs[si].len - 2u);
+            }
+        }
+        char *buf = (char*) VexCompilerArena_alloc((*p).arena, totalLen + 1u);
+        bytes pos = 0u;
+        buf[pos] = '"';
+        pos = pos + 1u;
+        for (bytes si = 0u; si < segCount; si++) {
+            if (si > 0u) {
+                buf[pos] = '\\';
+                buf[pos + 1u] = 'n';
+                pos = pos + 2u;
+            }
+            if (segs[si].len >= 2u) {
+                bytes innerLen = segs[si].len - 2u;
+                if (innerLen > 0u) {
+                    memcpy(buf + pos, segs[si].data + 1u, innerLen);
+                    pos = pos + innerLen;
+                }
+            }
+        }
+        buf[pos] = '"';
+        pos = pos + 1u;
+        buf[pos] = '\0';
+        (*e).as.lit = VexStr_fromParts(buf, pos);
         return e;
     }
     if (VexParser_match(p, VEX_TOK_CHAR)) {
@@ -224,6 +271,9 @@ static VexExpr *VexParser_primary(VexParser *p)
     if (VexParser_match(p, VEX_TOK_LPAREN)) {
         VexExpr *inner = VexParser_expr(p);
         (discard) VexParser_expect(p, VEX_TOK_RPAREN, "expected ')'");
+        if (inner && (*inner).parenDepth < 255u) {
+            (*inner).parenDepth = (u8) ((*inner).parenDepth + 1u);
+        }
         return inner;
     }
 

@@ -8,7 +8,8 @@
 typedef enum VexDiagSeverity {
     VEX_DIAG_ERR  = 0,
     VEX_DIAG_WARN = 1,
-    VEX_DIAG_NOTE = 2
+    VEX_DIAG_NOTE = 2,
+    VEX_DIAG_HINT = 3
 } VexDiagSeverity;
 
 typedef enum VexDiagLocMode {
@@ -400,8 +401,11 @@ typedef enum VexDiagId {
     VEX_DIAG_COMPILER_WARN_W_THREAD_003_UNPROTECTED_MODULE_VAR = 378,
     VEX_DIAG_COMPILER_WARN_W_THREAD_004_SYNC_IN_HOTCODE_LOOP = 379,
     VEX_DIAG_COMPILER_WARN_W_THREAD_005_VIEW_ESCAPES_TASK = 380,
-    VEX_DIAG_COMPILER_NOTE_CLI_USAGE_VEXC_LEX_FILE_VEX = 381,
-    VEX_DIAG_COUNT = 382
+    VEX_DIAG_COMPILER_HINT_H_STYLE_001_EXCESSIVE_PARENTHESES = 381,
+    VEX_DIAG_COMPILER_HINT_H_STYLE_002_SIMPLIFIABLE_EXPRESSION = 382,
+    VEX_DIAG_COMPILER_HINT_H_STYLE_003_REDUNDANT_CAST = 383,
+    VEX_DIAG_COMPILER_NOTE_CLI_USAGE_VEXC_LEX_FILE_VEX = 384,
+    VEX_DIAG_COUNT = 385
 } VexDiagId;
 
 typedef struct VexDiagMeta {
@@ -803,5 +807,8 @@ fn vex_warn_w_thread_002_non_atomic_read_modify_write(string file, u32 line, u32
 fn vex_warn_w_thread_003_unprotected_module_var(string file, u32 line, u32 col);
 fn vex_warn_w_thread_004_sync_in_hotcode_loop(string file, u32 line, u32 col);
 fn vex_warn_w_thread_005_view_escapes_task(string file, u32 line, u32 col);
+fn vex_hint_h_style_001_excessive_parentheses(string file, u32 line, u32 col);
+fn vex_hint_h_style_002_simplifiable_expression(string file, u32 line, u32 col, string a0);
+fn vex_hint_h_style_003_redundant_cast(string file, u32 line, u32 col, VexStr a0, string a1);
 fn vex_note_cli_usage_vexc_lex_file_vex(void);
 #endif

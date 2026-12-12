@@ -1,6 +1,141 @@
 #include "emit/emit_c.h"
 #include <sys/stat.h>
 
+static bool VexEmit_tryEmitMathIntrinsic(VexEmitCtx *ctx, readonly VexMethod *m,
+                                         VexExpr *readonly *args, bytes argCount)
+{
+    if (!m || !(*m).isIntrinsic || (*m).paramCount == 0u) {
+        return false;
+    }
+    VexStr pty = (*m).params[0].typeName;
+    bool isF16 = VexStr_equalsC(pty, "f16");
+    bool isB16 = VexStr_equalsC(pty, "b16");
+    bool isF32 = VexStr_equalsC(pty, "f32");
+    bool isF64 = VexStr_equalsC(pty, "f64");
+    if (!isF16 && !isB16 && !isF32 && !isF64) {
+        return false;
+    }
+    struct VexMathIntrEntry {
+        string name;
+        string fn32;
+        string fn64;
+    };
+    static readonly struct VexMathIntrEntry table[] = {
+        { "sin",        "sinf",                   "sin"                   },
+        { "cos",        "cosf",                   "cos"                   },
+        { "tan",        "tanf",                   "tan"                   },
+        { "tanh",       "tanhf",                  "tanh"                  },
+        { "asin",       "asinf",                  "asin"                  },
+        { "acos",       "acosf",                  "acos"                  },
+        { "atan",       "atanf",                  "atan"                  },
+        { "atan2",      "atan2f",                 "atan2"                 },
+        { "sqrt",       "sqrtf",                  "sqrt"                  },
+        { "invSqrt",    "vex_math_invsqrt_f32",   "vex_math_invsqrt_f64"  },
+        { "pow",        "powf",                   "pow"                   },
+        { "exp",        "expf",                   "exp"                   },
+        { "log",        "logf",                   "log"                   },
+        { "abs",        "fabsf",                  "fabs"                  },
+        { "floor",      "floorf",                 "floor"                 },
+        { "ceil",       "ceilf",                  "ceil"                  },
+        { "round",      "roundf",                 "round"                 },
+        { "trunc",      "truncf",                 "trunc"                 },
+        { "min",        "vex_math_min_f32",       "vex_math_min_f64"      },
+        { "max",        "vex_math_max_f32",       "vex_math_max_f64"      },
+        { "clamp",      "vex_math_clamp_f32",     "vex_math_clamp_f64"    },
+        { "lerp",       "vex_math_lerp_f32",      "vex_math_lerp_f64"     },
+        { "sign",       "vex_math_sign_f32",      "vex_math_sign_f64"     },
+        { "smoothstep", "vex_math_smoothstep_f32","vex_math_smoothstep_f64"},
+        { "toRadians",  "vex_math_torad_f32",     "vex_math_torad_f64"    },
+        { "toDegrees",  "vex_math_todeg_f32",     "vex_math_todeg_f64"    },
+        { "roundi",     "vex_math_roundi_f32",    nullptr                 },
+        { "roundl",     nullptr,                  "vex_math_roundl_f64"   }
+    };
+    string cFn = nullptr;
+    for (bytes i = 0u; i < sizeof(table) / sizeof(table[0]); i++) {
+        if (VexStr_equalsC((*m).name, table[i].name)) {
+            cFn = isF64 ? table[i].fn64 : table[i].fn32;
+            break;
+        }
+    }
+    if (!cFn) {
+        return false;
+    }
+    FILE *out = (*ctx).out;
+    if (isF16) {
+        fputs("((f16) ", out);
+    } else if (isB16) {
+        fputs("((b16) ", out);
+    }
+    fputs(cFn, out);
+    fputc('(', out);
+    for (bytes i = 0u; i < argCount; i++) {
+        if (i > 0u) {
+            fputs(", ", out);
+        }
+        if (isF16 || isB16) {
+            fputs("(f32)(", out);
+            VexEmit_emitExprUnwrapped(ctx, args[i]);
+            fputc(')', out);
+        } else {
+            VexEmit_emitExprUnwrapped(ctx, args[i]);
+        }
+    }
+    fputc(')', out);
+    if (isF16 || isB16) {
+        fputc(')', out);
+    }
+    return true;
+}
+
+fn VexEmit_emitBitCastExpr(VexEmitCtx *ctx, VexStr dstTy, readonly VexExpr *srcExpr)
+{
+    FILE *out = (*ctx).out;
+    readonly VexExpr *inner = srcExpr;
+    while (inner && (*inner).kind == VEX_EXPR_UNARY &&
+           ((*inner).as.unary.op == VEX_TOK_MINUS || (*inner).as.unary.op == VEX_TOK_PLUS)) {
+        inner = (*inner).as.unary.operand;
+    }
+    if (vex_prim_is_bits(dstTy)) {
+        if (inner && (*inner).kind == VEX_EXPR_INT) {
+            fputs("((", out);
+            VexEmit_typeCtx(ctx, out, dstTy);
+            fputs(")(", out);
+            VexEmit_emitExprUnwrapped(ctx, srcExpr);
+            fputs("))", out);
+            return;
+        }
+        if (inner && (*inner).kind == VEX_EXPR_FLOAT) {
+            char suf = (*inner).as.lit.len > 0u ? (*inner).as.lit.data[(*inner).as.lit.len - 1u] : '\0';
+            bool untypedFloat = (suf != 'f' && suf != 'F' && suf != 'd' && suf != 'D');
+            if (untypedFloat) {
+                if (VexStr_equalsC(dstTy, "bit16")) {
+                    fputs("VEX_BITCAST(bit16, (f16)(", out);
+                    VexEmit_emitExprUnwrapped(ctx, srcExpr);
+                    fputs("))", out);
+                    return;
+                }
+                if (VexStr_equalsC(dstTy, "bit32")) {
+                    fputs("VEX_BITCAST(bit32, (f32)(", out);
+                    VexEmit_emitExprUnwrapped(ctx, srcExpr);
+                    fputs("))", out);
+                    return;
+                }
+                if (VexStr_equalsC(dstTy, "bit64")) {
+                    fputs("VEX_BITCAST(bit64, (f64)(", out);
+                    VexEmit_emitExprUnwrapped(ctx, srcExpr);
+                    fputs("))", out);
+                    return;
+                }
+            }
+        }
+    }
+    fputs("VEX_BITCAST(", out);
+    VexEmit_typeCtx(ctx, out, dstTy);
+    fputs(", ", out);
+    VexEmit_emitExprUnwrapped(ctx, srcExpr);
+    fputc(')', out);
+}
+
 fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
 {
     if (!e) {
@@ -378,7 +513,10 @@ fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
                     bool srcSlice = false;
                     VexStr srcTy = VexEmit_inferExprType(ctx, (*e).as.cast.operand, &srcSlice);
                     VexStr dstTy = VexEmit_substType(ctx, (*e).as.cast.typeName);
-                    if (!srcSlice && VexStr_equalsC(dstTy, "rgba8") && VexStr_equalsC(srcTy, "color")) {
+                    if (!srcSlice && (vex_prim_is_bits(dstTy) || vex_prim_is_bits(srcTy))) {
+                        VexEmit_emitBitCastExpr(ctx, dstTy, (*e).as.cast.operand);
+                        emittedChecked = true;
+                    } else if (!srcSlice && VexStr_equalsC(dstTy, "rgba8") && VexStr_equalsC(srcTy, "color")) {
                         fputs("vex_rgba8_from_color(", out);
                         VexEmit_expr(ctx, (*e).as.cast.operand);
                         fputc(')', out);
@@ -501,7 +639,7 @@ fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
                 break;
             }
             readonly VexFile *targetCls = VexEmit_findClass(ctx, owner);
-            if (targetCls && !VexEmit_classHasMethod(targetCls, target) && VexEmit_classHasExternFn(targetCls, target)) {
+            if (targetCls && VexEmit_classHasExternFn(targetCls, target)) {
                 fprintf(out, "(void*) &%.*s", (i32) target.len, target.data);
             } else {
                 fprintf(out, "&%.*s_%.*s",
@@ -796,8 +934,18 @@ fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
                                 VexStr pty = (*resolved).params[i].isSelf
                                              ? (*(*ctx).cur).className
                                              : VexEmit_substType(ctx, (*resolved).params[i].typeName);
-                                emittedUp = VexEmit_emitSubclassUpcastIfNeeded(
-                                    ctx, ca, pty, (*resolved).params[i].isSlice);
+                                if (!(*resolved).params[i].isSelf && !(*resolved).params[i].isSlice) {
+                                    bool argSlice = false;
+                                    VexStr argTy = VexEmit_inferExprType(ctx, ca, &argSlice);
+                                    if (!argSlice && (vex_prim_is_bits(pty) || (vex_prim_is_bits(argTy) && !VexStr_equals(pty, argTy)))) {
+                                        VexEmit_emitBitCastExpr(ctx, pty, ca);
+                                        emittedUp = true;
+                                    }
+                                }
+                                if (!emittedUp) {
+                                    emittedUp = VexEmit_emitSubclassUpcastIfNeeded(
+                                        ctx, ca, pty, (*resolved).params[i].isSlice);
+                                }
                             }
                             if (!emittedUp) {
                                 VexEmit_expr(ctx, ca);
@@ -884,6 +1032,38 @@ fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
                             fputs("vex_print_one(", out);
                             VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[i]);
                             fputs("); ", out);
+                        }
+                        fputs("} while (0)", out);
+                        return;
+                    }
+                    if (VexStr_equalsC(fnName, "cprint")) {
+                        fputs("do { ", out);
+                        if ((*e).as.call.argCount > 0u) {
+                            fputs("vex_console_color_begin(", out);
+                            VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[0]);
+                            fputs("); ", out);
+                            for (bytes i = 1u; i < (*e).as.call.argCount; i++) {
+                                fputs("vex_print_one(", out);
+                                VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[i]);
+                                fputs("); ", out);
+                            }
+                            fputs("vex_console_color_end(); ", out);
+                        }
+                        fputs("vex_print_nl(); } while (0)", out);
+                        return;
+                    }
+                    if (VexStr_equalsC(fnName, "cwrite")) {
+                        fputs("do { ", out);
+                        if ((*e).as.call.argCount > 0u) {
+                            fputs("vex_console_color_begin(", out);
+                            VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[0]);
+                            fputs("); ", out);
+                            for (bytes i = 1u; i < (*e).as.call.argCount; i++) {
+                                fputs("vex_print_one(", out);
+                                VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[i]);
+                                fputs("); ", out);
+                            }
+                            fputs("vex_console_color_end(); ", out);
                         }
                         fputs("} while (0)", out);
                         return;
@@ -1497,6 +1677,115 @@ fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
                     return;
                 }
 
+                if (VexStr_equalsC(clsName, "Bool")) {
+                    if (VexStr_equalsC(fnName, "or")) {
+                        if ((*e).as.call.argCount == 0u) {
+                            fputs("false", out);
+                            return;
+                        }
+                        fputc('(', out);
+                        for (bytes i = 0u; i < (*e).as.call.argCount; i++) {
+                            if (i > 0u) {
+                                fputs(" || ", out);
+                            }
+                            fputc('(', out);
+                            VexEmit_condExpr(ctx, (*e).as.call.args[i]);
+                            fputc(')', out);
+                        }
+                        fputc(')', out);
+                        return;
+                    }
+                    if (VexStr_equalsC(fnName, "and")) {
+                        if ((*e).as.call.argCount == 0u) {
+                            fputs("true", out);
+                            return;
+                        }
+                        fputc('(', out);
+                        for (bytes i = 0u; i < (*e).as.call.argCount; i++) {
+                            if (i > 0u) {
+                                fputs(" && ", out);
+                            }
+                            fputc('(', out);
+                            VexEmit_condExpr(ctx, (*e).as.call.args[i]);
+                            fputc(')', out);
+                        }
+                        fputc(')', out);
+                        return;
+                    }
+                    if (VexStr_equalsC(fnName, "none")) {
+                        if ((*e).as.call.argCount == 0u) {
+                            fputs("true", out);
+                            return;
+                        }
+                        fputs("(!(", out);
+                        for (bytes i = 0u; i < (*e).as.call.argCount; i++) {
+                            if (i > 0u) {
+                                fputs(" || ", out);
+                            }
+                            fputc('(', out);
+                            VexEmit_condExpr(ctx, (*e).as.call.args[i]);
+                            fputc(')', out);
+                        }
+                        fputs("))", out);
+                        return;
+                    }
+                    if (VexStr_equalsC(fnName, "xor") && (*e).as.call.argCount == 2u) {
+                        fputs("(((bool)(", out);
+                        VexEmit_condExpr(ctx, (*e).as.call.args[0]);
+                        fputs(")) != ((bool)(", out);
+                        VexEmit_condExpr(ctx, (*e).as.call.args[1]);
+                        fputs(")))", out);
+                        return;
+                    }
+                }
+
+                if (VexStr_equalsC(clsName, "String")) {
+                    if (VexStr_equalsC(fnName, "equals") && (*e).as.call.argCount == 2u) {
+                        fputs("vex_str_eq(", out);
+                        VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[0]);
+                        fputs(", ", out);
+                        VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[1]);
+                        fputc(')', out);
+                        return;
+                    }
+                    if (VexStr_equalsC(fnName, "equalsIgnoreCase") && (*e).as.call.argCount == 2u) {
+                        fputs("({ str _vex_sa = (", out);
+                        VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[0]);
+                        fputs("); str _vex_sb = (", out);
+                        VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[1]);
+                        fputs("); bool _vex_eq = (_vex_sa == _vex_sb); if (!_vex_eq && _vex_sa != nullptr && _vex_sb != nullptr) { bytes _vex_i = 0u; _vex_eq = true; while (true) { u8 _vex_ca = (u8) _vex_sa[_vex_i]; u8 _vex_cb = (u8) _vex_sb[_vex_i]; if (_vex_ca >= 'A' && _vex_ca <= 'Z') { _vex_ca = (u8)(_vex_ca + 32u); } if (_vex_cb >= 'A' && _vex_cb <= 'Z') { _vex_cb = (u8)(_vex_cb + 32u); } if (_vex_ca != _vex_cb) { _vex_eq = false; break; } if (_vex_ca == 0u) { break; } _vex_i = _vex_i + 1u; } } _vex_eq; })", out);
+                        return;
+                    }
+                    if (VexStr_equalsC(fnName, "are") || VexStr_equalsC(fnName, "none") ||
+                        VexStr_equalsC(fnName, "areIgnoreCase")) {
+                        bool isNone = VexStr_equalsC(fnName, "none");
+                        bool isIcase = VexStr_equalsC(fnName, "areIgnoreCase");
+                        if ((*e).as.call.argCount <= 1u) {
+                            fputs(isNone ? "true" : "false", out);
+                            return;
+                        }
+                        fputs("({ str _vex_s = (", out);
+                        VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[0]);
+                        fputs(isNone ? "); (!(" : "); (", out);
+                        for (bytes i = 1u; i < (*e).as.call.argCount; i++) {
+                            if (i > 1u) {
+                                fputs(" || ", out);
+                            }
+                            if (isIcase) {
+                                fputs("({ str _vex_sb = (", out);
+                                VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[i]);
+                                fputs("); bool _vex_eq = (_vex_s == _vex_sb); if (!_vex_eq && _vex_s != nullptr && _vex_sb != nullptr) { bytes _vex_i = 0u; _vex_eq = true; while (true) { u8 _vex_ca = (u8) _vex_s[_vex_i]; u8 _vex_cb = (u8) _vex_sb[_vex_i]; if (_vex_ca >= 'A' && _vex_ca <= 'Z') { _vex_ca = (u8)(_vex_ca + 32u); } if (_vex_cb >= 'A' && _vex_cb <= 'Z') { _vex_cb = (u8)(_vex_cb + 32u); } if (_vex_ca != _vex_cb) { _vex_eq = false; break; } if (_vex_ca == 0u) { break; } _vex_i = _vex_i + 1u; } } _vex_eq; })", out);
+                            } else {
+                                fputs("vex_str_eq(_vex_s, ", out);
+                                VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[i]);
+                                fputc(')', out);
+                            }
+                        }
+                        fputs(isNone ? ")); })" : "); })", out);
+                        return;
+                    }
+                }
+
                 if (VexStr_equalsC(clsName, "Mail") && (*e).as.call.argCount == 1u) {
                     if (VexStr_equalsC(fnName, "hasUpdate")) {
                         fputs("vex_mail_has_update((", out);
@@ -1507,6 +1796,62 @@ fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
                     if (VexStr_equalsC(fnName, "version")) {
                         fputs("vex_mail_version((", out);
                         VexEmit_expr(ctx, (*e).as.call.args[0]);
+                        fputs(").box)", out);
+                        return;
+                    }
+                }
+                if (VexStr_equalsC(clsName, "Secure")) {
+                    if ((*e).as.call.argCount == 1u && VexStr_equalsC(fnName, "isIsolated")) {
+                        fputs("vex_secure_is_isolated((", out);
+                        VexEmit_expr(ctx, (*e).as.call.args[0]);
+                        fputs(").box)", out);
+                        return;
+                    }
+                    if ((*e).as.call.argCount == 1u && VexStr_equalsC(fnName, "wipe")) {
+                        fputs("vex_secure_wipe((", out);
+                        VexEmit_expr(ctx, (*e).as.call.args[0]);
+                        fputs(").box)", out);
+                        return;
+                    }
+                    if ((*e).as.call.argCount == 2u && VexStr_equalsC(fnName, "equals")) {
+                        fputs("vex_secure_equals((", out);
+                        VexEmit_expr(ctx, (*e).as.call.args[0]);
+                        fputs(").box, (", out);
+                        VexEmit_expr(ctx, (*e).as.call.args[1]);
+                        fputs(").box)", out);
+                        return;
+                    }
+                }
+                if (VexStr_equalsC(clsName, "Transient")) {
+                    if ((*e).as.call.argCount == 1u && VexStr_equalsC(fnName, "isAlive")) {
+                        fputs("vex_transient_is_alive((", out);
+                        VexEmit_expr(ctx, (*e).as.call.args[0]);
+                        fputs(").box)", out);
+                        return;
+                    }
+                    if ((*e).as.call.argCount == 1u && VexStr_equalsC(fnName, "isLocked")) {
+                        fputs("vex_transient_is_locked((", out);
+                        VexEmit_expr(ctx, (*e).as.call.args[0]);
+                        fputs(").box)", out);
+                        return;
+                    }
+                    if ((*e).as.call.argCount == 1u && VexStr_equalsC(fnName, "burn")) {
+                        fputs("vex_transient_burn((", out);
+                        VexEmit_expr(ctx, (*e).as.call.args[0]);
+                        fputs(").box)", out);
+                        return;
+                    }
+                    if ((*e).as.call.argCount == 1u && VexStr_equalsC(fnName, "wipe")) {
+                        fputs("vex_transient_wipe((", out);
+                        VexEmit_expr(ctx, (*e).as.call.args[0]);
+                        fputs(").box)", out);
+                        return;
+                    }
+                    if ((*e).as.call.argCount == 2u && VexStr_equalsC(fnName, "equals")) {
+                        fputs("vex_transient_equals((", out);
+                        VexEmit_expr(ctx, (*e).as.call.args[0]);
+                        fputs(").box, (", out);
+                        VexEmit_expr(ctx, (*e).as.call.args[1]);
                         fputs(").box)", out);
                         return;
                     }
@@ -1609,7 +1954,7 @@ fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
 
                 readonly VexFile *targetCls = VexEmit_findClass(ctx, clsName);
                 if (targetCls) {
-                    if (!VexEmit_classHasMethod(targetCls, fnName) && VexEmit_classHasExternFn(targetCls, fnName)) {
+                    if (VexEmit_classHasExternFn(targetCls, fnName)) {
                         fprintf(out, "%.*s(", (i32) fnName.len, fnName.data);
                         for (bytes i = 0u; i < (*e).as.call.argCount; i++) {
                             if (i > 0u) {
@@ -1620,7 +1965,9 @@ fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
                         fputc(')', out);
                         return;
                     }
-                    VexStr dispatchCls = clsName;
+                    VexStr dispatchCls = (*targetCls).isFromVexc && (*targetCls).vexcSymbolPrefix.len > 0u
+                                             ? (*targetCls).vexcSymbolPrefix
+                                             : (*targetCls).className;
                     if ((*targetCls).genericParamCount > 0u && (*e).as.call.argCount > 0u) {
                         if ((*(*e).as.call.args[0]).kind == VEX_EXPR_IDENT) {
                             VexStr mt = VexEmit_findLocalMangledType(ctx, (*(*e).as.call.args[0]).as.lit);
@@ -1646,6 +1993,12 @@ fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
                     readonly VexMethod *calledMeth = VexEmit_resolveMethodOverload(
                         ctx, targetCls, fnName, false,
                         (*e).as.call.args, (*e).as.call.argCount);
+                    if (calledMeth && (*calledMeth).isIntrinsic &&
+                        VexStr_equalsC((*targetCls).className, "Math") &&
+                        VexEmit_tryEmitMathIntrinsic(ctx, calledMeth,
+                                                     (*e).as.call.args, (*e).as.call.argCount)) {
+                        return;
+                    }
                     if (calledMeth) {
                         VexEmit_emitMethodCName(ctx, out, dispatchCls, targetCls, calledMeth);
                     } else {
@@ -1706,17 +2059,33 @@ fn VexEmit_expr(VexEmitCtx *ctx, readonly VexExpr *e)
                                     VexEmit_expr(ctx, (*e).as.call.args[i]);
                                     fputc(')', out);
                                 }
-                            } else if (calledMeth && i < (*calledMeth).paramCount &&
-                                       VexEmit_emitSubclassUpcastIfNeeded(
-                                           ctx, (*e).as.call.args[i],
-                                           (*calledMeth).params[i].isSelf
-                                               ? (*targetCls).className
-                                               : VexEmit_substType(ctx, (*calledMeth).params[i].typeName),
-                                           (*calledMeth).params[i].isSlice)) {
-                            } else if (keepWrapper) {
-                                VexEmit_expr(ctx, (*e).as.call.args[i]);
                             } else {
-                                VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[i]);
+                                bool emittedArg = false;
+                                if (calledMeth && i < (*calledMeth).paramCount && !(*calledMeth).params[i].isSelf && !(*calledMeth).params[i].isSlice) {
+                                    VexStr pty = VexEmit_substType(ctx, (*calledMeth).params[i].typeName);
+                                    bool argSlice = false;
+                                    VexStr argTy = VexEmit_inferExprType(ctx, (*e).as.call.args[i], &argSlice);
+                                    if (!argSlice && (vex_prim_is_bits(pty) || (vex_prim_is_bits(argTy) && !VexStr_equals(pty, argTy)))) {
+                                        VexEmit_emitBitCastExpr(ctx, pty, (*e).as.call.args[i]);
+                                        emittedArg = true;
+                                    }
+                                }
+                                if (!emittedArg && calledMeth && i < (*calledMeth).paramCount &&
+                                    VexEmit_emitSubclassUpcastIfNeeded(
+                                        ctx, (*e).as.call.args[i],
+                                        (*calledMeth).params[i].isSelf
+                                            ? (*targetCls).className
+                                            : VexEmit_substType(ctx, (*calledMeth).params[i].typeName),
+                                        (*calledMeth).params[i].isSlice)) {
+                                    emittedArg = true;
+                                }
+                                if (!emittedArg) {
+                                    if (keepWrapper) {
+                                        VexEmit_expr(ctx, (*e).as.call.args[i]);
+                                    } else {
+                                        VexEmit_emitExprUnwrapped(ctx, (*e).as.call.args[i]);
+                                    }
+                                }
                             }
                         }
                     }
@@ -2565,6 +2934,22 @@ fn VexEmit_stmts(VexEmitCtx *ctx, VexStmt *readonly *stmts, bytes count, i32 dep
                                              VexEmit_findLocalMangledType(ctx, (*initE).as.lit).len - 5u },
                                    mangled)) {
                         VexEmit_emitExprUnwrapped(ctx, initE);
+                    } else if ((*initE).kind == VEX_EXPR_IDENT &&
+                               VexEmit_findLocalMangledType(ctx, (*initE).as.lit).len > 7u &&
+                               memcmp(VexEmit_findLocalMangledType(ctx, (*initE).as.lit).data, "Secure_", 7u) == 0 &&
+                               VexStr_equals(
+                                   (VexStr){ VexEmit_findLocalMangledType(ctx, (*initE).as.lit).data + 7u,
+                                             VexEmit_findLocalMangledType(ctx, (*initE).as.lit).len - 7u },
+                                   mangled)) {
+                        VexEmit_emitExprUnwrapped(ctx, initE);
+                    } else if ((*initE).kind == VEX_EXPR_IDENT &&
+                               VexEmit_findLocalMangledType(ctx, (*initE).as.lit).len > 10u &&
+                               memcmp(VexEmit_findLocalMangledType(ctx, (*initE).as.lit).data, "Transient_", 10u) == 0 &&
+                               VexStr_equals(
+                                   (VexStr){ VexEmit_findLocalMangledType(ctx, (*initE).as.lit).data + 10u,
+                                             VexEmit_findLocalMangledType(ctx, (*initE).as.lit).len - 10u },
+                                   mangled)) {
+                        VexEmit_emitExprUnwrapped(ctx, initE);
                     } else if (lhsCls && (*lhsCls).isPrimitive && (*lhsCls).primitiveFieldCount > 0u &&
                                !(*s).as.varDecl.isSlice &&
                                !((*initE).kind == VEX_EXPR_IDENT &&
@@ -2598,6 +2983,24 @@ fn VexEmit_stmts(VexEmitCtx *ctx, VexStmt *readonly *stmts, bytes count, i32 dep
                                 VexEmit_emitExprUnwrapped(ctx, initE);
                             }
                             fputs(" }; _mm.elemSize = sizeof(_mm.value); _mm.box = vex_mail_alloc(_mm.elemSize, &_mm.value); _mm; })", out);
+                        } else if (VexStr_equalsC((*lhsCls).className, "Secure")) {
+                            bool isSArr = mangled.len >= 13u && memcmp(mangled.data, "Secure_Array_", 13u) == 0;
+                            fprintf(out, "({ %.*s _ss = { .value = ", (i32) mangled.len, mangled.data);
+                            if (isSArr) {
+                                VexEmit_expr(ctx, initE);
+                            } else {
+                                VexEmit_emitExprUnwrapped(ctx, initE);
+                            }
+                            fputs(" }; _ss.elemSize = sizeof(_ss.value); _ss.box = vex_secure_alloc(_ss.elemSize, &_ss.value); _ss.value = (typeof(_ss.value)){0}; _ss; })", out);
+                        } else if (VexStr_equalsC((*lhsCls).className, "Transient")) {
+                            bool isTArr = mangled.len >= 16u && memcmp(mangled.data, "Transient_Array_", 16u) == 0;
+                            fprintf(out, "({ %.*s _tt = { .value = ", (i32) mangled.len, mangled.data);
+                            if (isTArr) {
+                                VexEmit_expr(ctx, initE);
+                            } else {
+                                VexEmit_emitExprUnwrapped(ctx, initE);
+                            }
+                            fputs(" }; _tt.elemSize = sizeof(_tt.value); _tt.box = vex_transient_alloc(_tt.elemSize, &_tt.value); _tt.value = (typeof(_tt.value)){0}; _tt; })", out);
                         } else {
                             fprintf(out, "((%.*s){ .%.*s = ",
                                     (i32) mangled.len, mangled.data,
@@ -2638,11 +3041,24 @@ fn VexEmit_stmts(VexEmitCtx *ctx, VexStmt *readonly *stmts, bytes count, i32 dep
                     } else if (!(*s).as.varDecl.isSlice && VexStr_equalsC(mangled, "color") &&
                                (*initE).kind == VEX_EXPR_INT) {
                         VexEmit_emitColorFromIntLit(out, initE);
-                    } else if (!(*s).as.varDecl.isSlice &&
-                               (!lhsCls || !VexEmit_isValueClass(lhsCls))) {
-                        VexEmit_emitExprUnwrapped(ctx, initE);
                     } else {
-                        VexEmit_expr(ctx, initE);
+                        bool emittedBits = false;
+                        if (!(*s).as.varDecl.isSlice) {
+                            bool initSlice = false;
+                            VexStr initTy = VexEmit_inferExprType(ctx, initE, &initSlice);
+                            if (!initSlice && (vex_prim_is_bits(mangled) || (vex_prim_is_bits(initTy) && !VexStr_equals(mangled, initTy)))) {
+                                VexEmit_emitBitCastExpr(ctx, mangled, initE);
+                                emittedBits = true;
+                            }
+                        }
+                        if (!emittedBits) {
+                            if (!(*s).as.varDecl.isSlice &&
+                                (!lhsCls || !VexEmit_isValueClass(lhsCls))) {
+                                VexEmit_emitExprUnwrapped(ctx, initE);
+                            } else {
+                                VexEmit_expr(ctx, initE);
+                            }
+                        }
                     }
                 } else {
                     fputs(" = {0}", out);
@@ -2762,17 +3178,21 @@ fn VexEmit_stmts(VexEmitCtx *ctx, VexStmt *readonly *stmts, bytes count, i32 dep
                 fputc(' ', out);
                 VexEmit_op(out, (*s).as.assign.op);
                 fputc(' ', out);
-                bool emittedAssignColor = false;
-                if ((*s).as.assign.op == VEX_TOK_EQ && (*s).as.assign.value &&
-                    (*(*s).as.assign.value).kind == VEX_EXPR_INT) {
+                bool emittedAssignSpecial = false;
+                if ((*s).as.assign.op == VEX_TOK_ASSIGN && (*s).as.assign.value) {
                     bool tgtSlice = false;
+                    bool valSlice = false;
                     VexStr tgtTy = VexEmit_inferExprType(ctx, tgt, &tgtSlice);
-                    if (!tgtSlice && VexStr_equalsC(tgtTy, "color")) {
+                    VexStr valTy = VexEmit_inferExprType(ctx, (*s).as.assign.value, &valSlice);
+                    if (!tgtSlice && VexStr_equalsC(tgtTy, "color") && (*(*s).as.assign.value).kind == VEX_EXPR_INT) {
                         VexEmit_emitColorFromIntLit(out, (*s).as.assign.value);
-                        emittedAssignColor = true;
+                        emittedAssignSpecial = true;
+                    } else if (!tgtSlice && !valSlice && (vex_prim_is_bits(tgtTy) || (vex_prim_is_bits(valTy) && !VexStr_equals(tgtTy, valTy)))) {
+                        VexEmit_emitBitCastExpr(ctx, tgtTy, (*s).as.assign.value);
+                        emittedAssignSpecial = true;
                     }
                 }
-                if (!emittedAssignColor) {
+                if (!emittedAssignSpecial) {
                     if (primTgtCls) {
                         VexEmit_expr(ctx, (*s).as.assign.value);
                     } else {
@@ -2799,12 +3219,23 @@ fn VexEmit_stmts(VexEmitCtx *ctx, VexStmt *readonly *stmts, bytes count, i32 dep
                                    (*(*s).as.ret.value).kind == VEX_EXPR_INT) {
                             VexEmit_emitColorFromIntLit(out, (*s).as.ret.value);
                         } else {
-                            readonly VexFile *retCls = VexEmit_findClass(ctx, (*ctx).activeReturnType);
-                            readonly VexFile *valCls = VexEmit_getPrimWrapperClass(ctx, (*s).as.ret.value);
-                            if (valCls && valCls != retCls) {
-                                VexEmit_emitExprUnwrapped(ctx, (*s).as.ret.value);
-                            } else {
-                                VexEmit_expr(ctx, (*s).as.ret.value);
+                            bool emittedRetBits = false;
+                            if (!(*ctx).activeReturnIsSlice) {
+                                bool valSlice = false;
+                                VexStr valTy = VexEmit_inferExprType(ctx, (*s).as.ret.value, &valSlice);
+                                if (!valSlice && (vex_prim_is_bits((*ctx).activeReturnType) || (vex_prim_is_bits(valTy) && !VexStr_equals((*ctx).activeReturnType, valTy)))) {
+                                    VexEmit_emitBitCastExpr(ctx, (*ctx).activeReturnType, (*s).as.ret.value);
+                                    emittedRetBits = true;
+                                }
+                            }
+                            if (!emittedRetBits) {
+                                readonly VexFile *retCls = VexEmit_findClass(ctx, (*ctx).activeReturnType);
+                                readonly VexFile *valCls = VexEmit_getPrimWrapperClass(ctx, (*s).as.ret.value);
+                                if (valCls && valCls != retCls) {
+                                    VexEmit_emitExprUnwrapped(ctx, (*s).as.ret.value);
+                                } else {
+                                    VexEmit_expr(ctx, (*s).as.ret.value);
+                                }
                             }
                         }
                         fputs(";\n", out);
@@ -2836,12 +3267,23 @@ fn VexEmit_stmts(VexEmitCtx *ctx, VexStmt *readonly *stmts, bytes count, i32 dep
                                (*(*s).as.ret.value).kind == VEX_EXPR_INT) {
                         VexEmit_emitColorFromIntLit(out, (*s).as.ret.value);
                     } else {
-                        readonly VexFile *retCls = VexEmit_findClass(ctx, (*ctx).activeReturnType);
-                        readonly VexFile *valCls = VexEmit_getPrimWrapperClass(ctx, (*s).as.ret.value);
-                        if (valCls && valCls != retCls) {
-                            VexEmit_emitExprUnwrapped(ctx, (*s).as.ret.value);
-                        } else {
-                            VexEmit_expr(ctx, (*s).as.ret.value);
+                        bool emittedRetBits = false;
+                        if (!(*ctx).activeReturnIsSlice) {
+                            bool valSlice = false;
+                            VexStr valTy = VexEmit_inferExprType(ctx, (*s).as.ret.value, &valSlice);
+                            if (!valSlice && (vex_prim_is_bits((*ctx).activeReturnType) || (vex_prim_is_bits(valTy) && !VexStr_equals((*ctx).activeReturnType, valTy)))) {
+                                VexEmit_emitBitCastExpr(ctx, (*ctx).activeReturnType, (*s).as.ret.value);
+                                emittedRetBits = true;
+                            }
+                        }
+                        if (!emittedRetBits) {
+                            readonly VexFile *retCls = VexEmit_findClass(ctx, (*ctx).activeReturnType);
+                            readonly VexFile *valCls = VexEmit_getPrimWrapperClass(ctx, (*s).as.ret.value);
+                            if (valCls && valCls != retCls) {
+                                VexEmit_emitExprUnwrapped(ctx, (*s).as.ret.value);
+                            } else {
+                                VexEmit_expr(ctx, (*s).as.ret.value);
+                            }
                         }
                     }
                     fputs(";\n", out);
@@ -3185,6 +3627,20 @@ fn VexEmit_stmts(VexEmitCtx *ctx, VexStmt *readonly *stmts, bytes count, i32 dep
                     }
                     if (targetCls && (*targetCls).isPrimitive && VexStr_equalsC((*targetCls).className, "Mail")) {
                         fprintf(out, "vex_mail_free(%.*s.box); %.*s.box = 0u; %.*s.elemSize = 0u;\n",
+                                (i32) (*tgt).as.lit.len, (*tgt).as.lit.data,
+                                (i32) (*tgt).as.lit.len, (*tgt).as.lit.data,
+                                (i32) (*tgt).as.lit.len, (*tgt).as.lit.data);
+                        break;
+                    }
+                    if (targetCls && (*targetCls).isPrimitive && VexStr_equalsC((*targetCls).className, "Secure")) {
+                        fprintf(out, "vex_secure_free(%.*s.box); %.*s.box = 0u; %.*s.elemSize = 0u;\n",
+                                (i32) (*tgt).as.lit.len, (*tgt).as.lit.data,
+                                (i32) (*tgt).as.lit.len, (*tgt).as.lit.data,
+                                (i32) (*tgt).as.lit.len, (*tgt).as.lit.data);
+                        break;
+                    }
+                    if (targetCls && (*targetCls).isPrimitive && VexStr_equalsC((*targetCls).className, "Transient")) {
+                        fprintf(out, "vex_transient_free(%.*s.box); %.*s.box = 0u; %.*s.elemSize = 0u;\n",
                                 (i32) (*tgt).as.lit.len, (*tgt).as.lit.data,
                                 (i32) (*tgt).as.lit.len, (*tgt).as.lit.data,
                                 (i32) (*tgt).as.lit.len, (*tgt).as.lit.data);

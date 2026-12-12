@@ -8,7 +8,7 @@
  */
 typedef enum AnnotationId {
     ANNOT_UNKNOWN = 0,
-    ANNOT_ASSERT,
+    ANNOT_ABSOLUTE,
     ANNOT_CLOSEABLE,
     ANNOT_DISCRETE,
     ANNOT_FINAL,
@@ -17,6 +17,7 @@ typedef enum AnnotationId {
     ANNOT_HOTCODE,
     ANNOT_INTENTION,
     ANNOT_INTRINSIC,
+    ANNOT_NONZERO,
     ANNOT_NOTNULL,
     ANNOT_OVERRIDE,
     ANNOT_PRIMITIVE,
@@ -82,7 +83,7 @@ extern readonly bytes          ANNOTATION_TABLE_COUNT;
 
 /**
  * Looks up an annotation rule by bare or '#'-prefixed name.
- * @param name annotation name slice (e.g. "assert" or "#assert")
+ * @param name annotation name slice (e.g. "hotcode" or "#hotcode")
  * @return pointer to AnnotationRule, or nullptr if user-defined or unknown
  */
 readonly AnnotationRule *Annotation_find(VexStr name);

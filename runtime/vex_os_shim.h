@@ -55,5 +55,6 @@ string vex_os_platform_name(void);
 bytes vex_os_page_size(void);
 u32 vex_os_cpu_count(void);
 u64 vex_os_random_u64(void);
+bool vex_os_random_bytes(VexSlice_u8 buf);
 
 #endif

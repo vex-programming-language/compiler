@@ -24,7 +24,8 @@ typedef enum BuiltinClassId {
     BUILTIN_CLASS_F16,
     BUILTIN_CLASS_F32,
     BUILTIN_CLASS_F64,
-    BUILTIN_CLASS_OBJC
+    BUILTIN_CLASS_OBJC,
+    BUILTIN_CLASS_BOOL
 } BuiltinClassId;
 
 /**

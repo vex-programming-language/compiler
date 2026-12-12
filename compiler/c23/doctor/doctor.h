@@ -71,6 +71,30 @@ typedef struct VexRelFact {
     VexRelKind kind;
 } VexRelFact;
 
+#define VEX_DOC_MAX_SUM_RELS 16u
+typedef struct VexSumRelFact {
+    u16  slotA;
+    u16  slotB;
+    u16  arrSlot;
+    i64  offset;
+    bool isLe;
+} VexSumRelFact;
+
+#define VEX_DOC_MAX_SCALE_RELS 16u
+typedef struct VexScaleRelFact {
+    u16 dstArrSlot;
+    u16 srcArrSlot;
+    i64 scale;
+} VexScaleRelFact;
+
+#define VEX_DOC_MAX_AFFINES 16u
+typedef struct VexAffineFact {
+    u16 slot;
+    u16 baseSlot;
+    i64 scale;
+    i64 offset;
+} VexAffineFact;
+
 typedef struct VexDocSlot {
     VexStr name;
     VexStr typeName;
@@ -80,6 +104,8 @@ typedef struct VexDocSlot {
     bool   isSelfField;
     bool   isHandle;
     bool   isNotNull;
+    bool   isNonZero;
+    bool   isAbsolute;
     bool   isFnVar;
     bool   isInt;
     bool   isUnsigned;
@@ -117,7 +143,13 @@ typedef struct VexDocState {
     u64            nonZeroMask;
     VexRelFact     rels[VEX_DOC_MAX_RELS];
     u32            relCount;
-    bool           reachable;
+    VexSumRelFact   sumRels[VEX_DOC_MAX_SUM_RELS];
+    u32             sumRelCount;
+    VexScaleRelFact scaleRels[VEX_DOC_MAX_SCALE_RELS];
+    u32             scaleRelCount;
+    VexAffineFact   affines[VEX_DOC_MAX_AFFINES];
+    u32             affineCount;
+    bool            reachable;
 } VexDocState;
 
 typedef struct VexDocMethodCtx {
@@ -133,7 +165,6 @@ typedef struct VexDocMethodCtx {
     u64                   leakedWarnedMask;
     u64                   unclosedErrMask;
     u32                   curBlockId;
-    bool                  isAssert;
     bool                  hadError;
 } VexDocMethodCtx;
 
@@ -155,7 +186,10 @@ typedef struct VexDocDiscreteCtx {
 
 
 
+fn VexDoctor_addAffine(VexDocState *st, u16 slot, u16 baseSlot, i64 scale, i64 offset);
 fn VexDoctor_addRel(VexDocState *st, u16 lhs, u16 rhs, i64 offset, VexRelKind kind);
+fn VexDoctor_addScaleRel(VexDocState *st, u16 dstArrSlot, u16 srcArrSlot, i64 scale);
+fn VexDoctor_addSumRel(VexDocState *st, u16 slotA, u16 slotB, u16 arrSlot, i64 offset, bool isLe);
 bytes VexDoctor_addSlot(VexDocMethodCtx *mc, VexStr name, VexStr typeName,
                                bool isSlice, bool isSelfField, bool isNotNull, bool isFnVar);
 u64 VexDoctor_bitFor(bytes slotIdx);
@@ -171,16 +205,24 @@ VexInterval VexDoctor_evalInterval(readonly VexDocMethodCtx *mc, readonly VexDoc
                                           readonly VexExpr *e);
 bool VexDoctor_extractLinear(readonly VexDocMethodCtx *mc, readonly VexDocState *st,
                                     readonly VexExpr *e, bytes *outSlot, i64 *outOffset);
+bool VexDoctor_extractScaledLinear(readonly VexDocMethodCtx *mc, readonly VexDocState *st,
+                                          readonly VexExpr *e, bytes *outBase, i64 *outScale, i64 *outOffset);
+bool VexDoctor_extractSumLinear(readonly VexDocMethodCtx *mc, readonly VexDocState *st,
+                                       readonly VexExpr *e, bytes *outA, bytes *outB, i64 *outOffset);
 bytes VexDoctor_findSlot(readonly VexDocMethodCtx *mc, VexStr name, bool isSelfField);
 bool VexDoctor_hasRelLeLen(readonly VexDocState *st, bytes lhsIdx, bytes arrIdx, i64 offset);
 bool VexDoctor_hasRelLeSlot(readonly VexDocState *st, bytes lhsIdx, bytes rhsIdx, i64 offset);
 bool VexDoctor_hasRelLtLen(readonly VexDocState *st, bytes lhsIdx, bytes arrIdx, i64 offset);
+bool VexDoctor_hasScaleRel(readonly VexDocState *st, bytes dstArrSlot, bytes srcArrSlot, i64 minScale);
+bool VexDoctor_hasSumRelLtLen(readonly VexDocState *st, bytes slotA, bytes slotB, bytes arrIdx, i64 offset);
 fn VexDoctor_initState(VexCompilerArena *arena, VexDocState *st, bytes slotCount);
 u32 VexDoctor_intExprBitWidth(readonly VexDocMethodCtx *mc, readonly VexExpr *e);
 VexInterval VexDoctor_intervalExact(i64 v);
 VexInterval VexDoctor_intervalRange(i64 lo, i64 hi);
 VexInterval VexDoctor_intervalUnknown(void);
 fn VexDoctor_invalidateSlot(VexDocState *st, bytes slotIdx);
+fn VexDoctor_markExprReads(readonly VexDocMethodCtx *mc, VexDocState *st,
+                                  readonly VexExpr *e, bool markEscape);
 bool VexDoctor_isFloatOrVecExpr(readonly VexDocMethodCtx *mc, readonly VexExpr *e);
 VexCloseState VexDoctor_joinClose(VexCloseState a, VexCloseState b);
 VexLiveness VexDoctor_joinLiveness(VexLiveness a, VexLiveness b);

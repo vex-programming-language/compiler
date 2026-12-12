@@ -255,7 +255,8 @@ static fn substrate_evalExpr(SubstrateReport *rep, readonly VexOverseer *ov,
                         (*out).minHeap = (*out).minHeap + allocSz;
                         (*out).maxHeap = (*out).maxHeap + allocSz;
                     }
-                    if (VexStr_equalsC(cname, "Array") || VexStr_equalsC(cname, "Virtual")) {
+                    if (VexStr_equalsC(cname, "Array") || VexStr_equalsC(cname, "Virtual") ||
+                        VexStr_equalsC(cname, "Secure") || VexStr_equalsC(cname, "Transient")) {
                         (*out).unboundedHeap = true;
                     }
                     bytes ctorIdx = substrate_findMethodIndex(rep, cname, VexStr_fromC("construct"));

@@ -192,7 +192,8 @@ static bool VexParser_looksLikeVarDecl(readonly VexParser *p)
     return VexParser_peekAt(p, off).kind == VEX_TOK_IDENT;
 }
 
-static fn VexParser_parseForQualifiers(VexParser *p, bool *isFinal, bool *isAtomic, bool *isNotNull)
+static fn VexParser_parseForQualifiers(VexParser *p, bool *isFinal, bool *isAtomic,
+                                       bool *isNotNull, bool *isNonZero, bool *isAbsolute)
 {
     while (VexParser_check(p, VEX_TOK_KW_ATOMIC) || VexParser_check(p, VEX_TOK_DIR_ANNOTATION)) {
         if (VexParser_match(p, VEX_TOK_KW_ATOMIC)) {
@@ -206,6 +207,10 @@ static fn VexParser_parseForQualifiers(VexParser *p, bool *isFinal, bool *isAtom
                 *isFinal = true;
             } else if (aid == ANNOT_NOTNULL && isNotNull) {
                 *isNotNull = true;
+            } else if (aid == ANNOT_NONZERO && isNonZero) {
+                *isNonZero = true;
+            } else if (aid == ANNOT_ABSOLUTE && isAbsolute) {
+                *isAbsolute = true;
             }
             if (VexParser_match(p, VEX_TOK_DOT)) {
                 (discard) VexParser_expect(p, VEX_TOK_IDENT, "expected annotation name");
@@ -250,8 +255,10 @@ static VexStmt *VexParser_forStmt(VexParser *p, VexToken kw)
     bool leadFinal = false;
     bool leadAtomic = false;
     bool leadNotNull = false;
+    bool leadNonZero = false;
+    bool leadAbsolute = false;
     bytes headerStart = (*p).pos;
-    VexParser_parseForQualifiers(p, &leadFinal, &leadAtomic, &leadNotNull);
+    VexParser_parseForQualifiers(p, &leadFinal, &leadAtomic, &leadNotNull, &leadNonZero, &leadAbsolute);
 
     bool isForInTyped = false;
     bool isForInUntyped = false;
@@ -365,6 +372,8 @@ static VexStmt *VexParser_forStmt(VexParser *p, VexToken kw)
         bool sharedFinal = false;
         bool sharedAtomic = false;
         bool sharedNotNull = false;
+        bool sharedNonZero = false;
+        bool sharedAbsolute = false;
         bytes cap = 0u;
         do {
             VexForInitVar iv;
@@ -372,7 +381,9 @@ static VexStmt *VexParser_forStmt(VexParser *p, VexToken kw)
             bool qFinal = false;
             bool qAtomic = false;
             bool qNotNull = false;
-            VexParser_parseForQualifiers(p, &qFinal, &qAtomic, &qNotNull);
+            bool qNonZero = false;
+            bool qAbsolute = false;
+            VexParser_parseForQualifiers(p, &qFinal, &qAtomic, &qNotNull, &qNonZero, &qAbsolute);
             bool hasOwnType = VexParser_looksLikeVarDecl(p);
             if (hasOwnType) {
                 VexToken ty = VexParser_advance(p);
@@ -388,6 +399,8 @@ static VexStmt *VexParser_forStmt(VexParser *p, VexToken kw)
                 iv.isFinal = qFinal;
                 iv.isAtomic = qAtomic;
                 iv.isNotNull = qNotNull;
+                iv.isNonZero = qNonZero;
+                iv.isAbsolute = qAbsolute;
                 if ((*s).as.forC.initCount == 0u) {
                     sharedType = iv.typeName;
                     sharedGargs = gargs;
@@ -396,6 +409,8 @@ static VexStmt *VexParser_forStmt(VexParser *p, VexToken kw)
                     sharedFinal = qFinal;
                     sharedAtomic = qAtomic;
                     sharedNotNull = qNotNull;
+                    sharedNonZero = qNonZero;
+                    sharedAbsolute = qAbsolute;
                 }
             } else {
                 iv.typeName = sharedType;
@@ -405,6 +420,8 @@ static VexStmt *VexParser_forStmt(VexParser *p, VexToken kw)
                 iv.isFinal = qFinal || sharedFinal;
                 iv.isAtomic = qAtomic || sharedAtomic;
                 iv.isNotNull = qNotNull || sharedNotNull;
+                iv.isNonZero = qNonZero || sharedNonZero;
+                iv.isAbsolute = qAbsolute || sharedAbsolute;
             }
             VexToken nm = VexParser_expect(p, VEX_TOK_IDENT, "expected loop variable name");
             iv.varName = VexParser_tokStr(nm);
@@ -615,6 +632,8 @@ static VexStmt *VexParser_stmtImpl(VexParser *p)
     if (VexParser_looksLikeVarDecl(p)) {
         bool isFinal = false;
         bool isAtomic = false;
+        bool isNonZero = false;
+        bool isAbsolute = false;
         bool hasIntention = false;
         bool isSlice = false;
         while (VexParser_check(p, VEX_TOK_DIR_ANNOTATION) ||
@@ -624,6 +643,10 @@ static VexStmt *VexParser_stmtImpl(VexParser *p)
                 AnnotationId aid = Annotation_findId(use.name);
                 if (aid == ANNOT_FINAL) {
                     isFinal = true;
+                } else if (aid == ANNOT_NONZERO) {
+                    isNonZero = true;
+                } else if (aid == ANNOT_ABSOLUTE) {
+                    isAbsolute = true;
                 } else if (aid == ANNOT_INTENTION) {
                     hasIntention = true;
                 }
@@ -781,6 +804,8 @@ static VexStmt *VexParser_stmtImpl(VexParser *p)
             (*s).as.varDecl.isSlice = isSlice;
             (*s).as.varDecl.isFinal = isFinal;
             (*s).as.varDecl.isAtomic = isAtomic;
+            (*s).as.varDecl.isNonZero = isNonZero;
+            (*s).as.varDecl.isAbsolute = isAbsolute;
             (*s).as.varDecl.hasIntention = hasIntention;
             (*s).as.varDecl.init = initExpr;
             if (initExpr && (*initExpr).kind == VEX_EXPR_LAMBDA &&
@@ -805,6 +830,8 @@ static VexStmt *VexParser_stmtImpl(VexParser *p)
             (*ds).as.varDecl.isSlice = isSlice;
             (*ds).as.varDecl.isFinal = isFinal;
             (*ds).as.varDecl.isAtomic = isAtomic;
+            (*ds).as.varDecl.isNonZero = isNonZero;
+            (*ds).as.varDecl.isAbsolute = isAbsolute;
             (*ds).as.varDecl.hasIntention = hasIntention;
             if (ci == 0u) {
                 (*ds).as.varDecl.init = initExpr;

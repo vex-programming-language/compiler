@@ -21,7 +21,8 @@ bool VexEmit_isBuiltinIntrinsicClass(VexStr name)
            VexStr_equalsC(name, "Enum") ||
            VexStr_equalsC(name, "Object") ||
            VexStr_equalsC(name, "Function") ||
-           VexStr_equalsC(name, "ObjC");
+           VexStr_equalsC(name, "ObjC") ||
+           VexStr_equalsC(name, "Bool");
 }
 
 u64 VexEmit_classTag(VexStr name)
@@ -45,6 +46,11 @@ bool VexEmit_classHasExternFn(readonly VexFile *cls, VexStr fnName)
             if (VexStr_equals((*cls).externs[i].fns[j].name, fnName)) {
                 return true;
             }
+        }
+    }
+    for (bytes m = 0u; m < (*cls).methodCount; m++) {
+        if ((*cls).methods[m].isExtern && VexStr_equals((*cls).methods[m].name, fnName)) {
+            return true;
         }
     }
     return false;
@@ -796,6 +802,15 @@ VexStr VexEmit_inferExprType(readonly VexEmitCtx *ctx, readonly VexExpr *e, bool
                 if (VexStr_equalsC(clsName, "Array") && VexStr_equalsC(fnName, "count")) {
                     return VexStr_fromC("bytes");
                 }
+                if ((VexStr_equalsC(clsName, "Bool") &&
+                     (VexStr_equalsC(fnName, "or") || VexStr_equalsC(fnName, "and") ||
+                      VexStr_equalsC(fnName, "none") || VexStr_equalsC(fnName, "xor"))) ||
+                    (VexStr_equalsC(clsName, "String") &&
+                     (VexStr_equalsC(fnName, "equals") || VexStr_equalsC(fnName, "equalsIgnoreCase") ||
+                      VexStr_equalsC(fnName, "are") || VexStr_equalsC(fnName, "none") ||
+                      VexStr_equalsC(fnName, "areIgnoreCase")))) {
+                    return VexStr_fromC("bool");
+                }
                 if (VexStr_equalsC(clsName, "ObjC")) {
                     if (VexStr_equalsC(fnName, "sendBool0") || VexStr_equalsC(fnName, "sendBool1")) {
                         return VexStr_fromC("bool");
@@ -1502,6 +1517,16 @@ static fn VexEmit_emitPrimUnwrap(VexEmitCtx *ctx, VexStr varName, readonly VexFi
                 "({ typeof(%.*s.value) _mr = %.*s.value; if (%.*s.box != 0u) { vex_mail_read(%.*s.box, &_mr, sizeof(_mr)); } _mr; })",
                 (i32) varName.len, varName.data, (i32) varName.len, varName.data,
                 (i32) varName.len, varName.data, (i32) varName.len, varName.data);
+    } else if (VexStr_equalsC((*cls).className, "Secure")) {
+        fprintf(out,
+                "({ typeof(%.*s.value) _sr = {0}; if (%.*s.box != 0u) { vex_secure_read(%.*s.box, &_sr, sizeof(_sr)); } _sr; })",
+                (i32) varName.len, varName.data,
+                (i32) varName.len, varName.data, (i32) varName.len, varName.data);
+    } else if (VexStr_equalsC((*cls).className, "Transient")) {
+        fprintf(out,
+                "({ typeof(%.*s.value) _tr = {0}; if (%.*s.box != 0u) { vex_transient_read(%.*s.box, &_tr, sizeof(_tr)); } _tr; })",
+                (i32) varName.len, varName.data,
+                (i32) varName.len, varName.data, (i32) varName.len, varName.data);
     } else if ((*cls).fields[0].isFnField && (*cls).fields[0].fnParamCount == 0u) {
         VexStr pf = (*cls).fields[0].name;
         fprintf(out,
@@ -1726,6 +1751,62 @@ fn VexEmit_emitPrimWrite(VexEmitCtx *ctx, VexStr varName, readonly VexFile *cls,
         fputs(" (", out);
         VexEmit_emitExprUnwrapped(ctx, rhs);
         fprintf(out, "); if (%.*s.box == 0u) { %.*s.elemSize = sizeof(_mw); %.*s.box = vex_mail_alloc(%.*s.elemSize, &_mw); } else { vex_mail_publish(%.*s.box, &_mw, sizeof(_mw)); } }\n",
+                (i32) varName.len, varName.data, (i32) varName.len, varName.data,
+                (i32) varName.len, varName.data, (i32) varName.len, varName.data,
+                (i32) varName.len, varName.data);
+        return;
+    }
+    if (VexStr_equalsC((*cls).className, "Secure")) {
+        VexStr ct = VexEmit_findLocalMangledType(ctx, varName);
+        bool isSArr = ct.len >= 13u && memcmp(ct.data, "Secure_Array_", 13u) == 0;
+        if (aop == VEX_TOK_ASSIGN) {
+            fprintf(out, "{ typeof(%.*s.value) _sw = (", (i32) varName.len, varName.data);
+            if (isSArr) {
+                VexEmit_expr(ctx, rhs);
+            } else {
+                VexEmit_emitExprUnwrapped(ctx, rhs);
+            }
+            fprintf(out, "); if (%.*s.box == 0u) { %.*s.elemSize = sizeof(_sw); %.*s.box = vex_secure_alloc(%.*s.elemSize, &_sw); } else { vex_secure_write(%.*s.box, &_sw, sizeof(_sw)); } vex_secure_wipe_mem(&_sw, sizeof(_sw)); }\n",
+                    (i32) varName.len, varName.data, (i32) varName.len, varName.data,
+                    (i32) varName.len, varName.data, (i32) varName.len, varName.data,
+                    (i32) varName.len, varName.data);
+            return;
+        }
+        fprintf(out, "{ typeof(%.*s.value) _sw = {0}; if (%.*s.box != 0u) { vex_secure_read(%.*s.box, &_sw, sizeof(_sw)); } _sw ",
+                (i32) varName.len, varName.data,
+                (i32) varName.len, varName.data, (i32) varName.len, varName.data);
+        VexEmit_op(out, aop);
+        fputs(" (", out);
+        VexEmit_emitExprUnwrapped(ctx, rhs);
+        fprintf(out, "); if (%.*s.box == 0u) { %.*s.elemSize = sizeof(_sw); %.*s.box = vex_secure_alloc(%.*s.elemSize, &_sw); } else { vex_secure_write(%.*s.box, &_sw, sizeof(_sw)); } vex_secure_wipe_mem(&_sw, sizeof(_sw)); }\n",
+                (i32) varName.len, varName.data, (i32) varName.len, varName.data,
+                (i32) varName.len, varName.data, (i32) varName.len, varName.data,
+                (i32) varName.len, varName.data);
+        return;
+    }
+    if (VexStr_equalsC((*cls).className, "Transient")) {
+        VexStr ct = VexEmit_findLocalMangledType(ctx, varName);
+        bool isTArr = ct.len >= 16u && memcmp(ct.data, "Transient_Array_", 16u) == 0;
+        if (aop == VEX_TOK_ASSIGN) {
+            fprintf(out, "{ typeof(%.*s.value) _tw = (", (i32) varName.len, varName.data);
+            if (isTArr) {
+                VexEmit_expr(ctx, rhs);
+            } else {
+                VexEmit_emitExprUnwrapped(ctx, rhs);
+            }
+            fprintf(out, "); if (%.*s.box == 0u) { %.*s.elemSize = sizeof(_tw); %.*s.box = vex_transient_alloc(%.*s.elemSize, &_tw); } else { vex_transient_write(%.*s.box, &_tw, sizeof(_tw)); } vex_secure_wipe_mem(&_tw, sizeof(_tw)); }\n",
+                    (i32) varName.len, varName.data, (i32) varName.len, varName.data,
+                    (i32) varName.len, varName.data, (i32) varName.len, varName.data,
+                    (i32) varName.len, varName.data);
+            return;
+        }
+        fprintf(out, "{ typeof(%.*s.value) _tw = {0}; if (%.*s.box != 0u) { vex_transient_read(%.*s.box, &_tw, sizeof(_tw)); } _tw ",
+                (i32) varName.len, varName.data,
+                (i32) varName.len, varName.data, (i32) varName.len, varName.data);
+        VexEmit_op(out, aop);
+        fputs(" (", out);
+        VexEmit_emitExprUnwrapped(ctx, rhs);
+        fprintf(out, "); if (%.*s.box == 0u) { %.*s.elemSize = sizeof(_tw); %.*s.box = vex_transient_alloc(%.*s.elemSize, &_tw); } else { vex_transient_write(%.*s.box, &_tw, sizeof(_tw)); } vex_secure_wipe_mem(&_tw, sizeof(_tw)); }\n",
                 (i32) varName.len, varName.data, (i32) varName.len, varName.data,
                 (i32) varName.len, varName.data, (i32) varName.len, varName.data,
                 (i32) varName.len, varName.data);

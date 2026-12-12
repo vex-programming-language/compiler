@@ -2,12 +2,24 @@
 #define VEXLANG_CLI_H
 
 #include "base/base.h"
+#include "compactor/compactor.h"
 
 typedef struct VexStrVec {
     string *items;
     bytes   count;
     bytes   cap;
 } VexStrVec;
+
+/**
+ * Loaded .vexc units and transitive dependency tracking for the CLI driver.
+ */
+typedef struct VexCliVexcTable {
+    VexCompUnit *units;
+    string      *paths;
+    bytes        count;
+    bytes        cap;
+    VexStrVec    visiting;
+} VexCliVexcTable;
 
 
 /**

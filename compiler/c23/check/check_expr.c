@@ -211,17 +211,12 @@ fn VexCheck_exprLivenessImpl(VexScope *sc, readonly VexExpr *e, bool allowAtomic
     if (!e) {
         return;
     }
+    if ((*e).parenDepth >= 2u) {
+        vex_hint_h_style_001_excessive_parentheses((*sc).filename, (u32)((*e).line), (u32)((*e).col));
+    }
 
     switch ((*e).kind) {
         case VEX_EXPR_FLOAT: {
-            bool hasFloatSuf = false;
-            if ((*e).as.lit.len > 0u) {
-                char suf = (*e).as.lit.data[(*e).as.lit.len - 1u];
-                hasFloatSuf = (suf == 'f' || suf == 'F' || suf == 'd' || suf == 'D');
-            }
-            if (!hasFloatSuf) {
-                vex_warn_float_lit_unsuffixed_float_literal((*sc).filename, (u32)((*e).line), (u32)((*e).col), VexStr_fromParts((*e).as.lit.data, (bytes)((i32) (*e).as.lit.len)));
-            }
             VexCheck_checkFloatLitInf(sc, (VexStr){nullptr, 0u}, false, e, (*e).line, (*e).col);
             break;
         }
@@ -479,7 +474,7 @@ fn VexCheck_exprLivenessImpl(VexScope *sc, readonly VexExpr *e, bool allowAtomic
                 if (!strippedAtomic && src.isKnown && !src.isLiteral &&
                     VexStr_equals((*e).as.cast.typeName, src.name) &&
                     (*e).as.cast.isSlice == src.isSlice) {
-                    vex_warn_w_empty_005_redundant_cast_expression_already_has((*sc).filename, (u32)((*e).line), (u32)((*e).col), VexStr_fromParts((*e).as.cast.typeName.data, (bytes)((i32) (*e).as.cast.typeName.len)), (*e).as.cast.isSlice ? "[]" : "");
+                    vex_hint_h_style_003_redundant_cast((*sc).filename, (u32)((*e).line), (u32)((*e).col), VexStr_fromParts((*e).as.cast.typeName.data, (bytes)((i32) (*e).as.cast.typeName.len)), (*e).as.cast.isSlice ? "[]" : "");
                 }
                 if (!(*e).as.cast.isSlice && src.isKnown && !src.isSlice &&
                     !VexCheck_isEnumType(sc, src.name)) {
@@ -618,6 +613,13 @@ fn VexCheck_exprLivenessImpl(VexScope *sc, readonly VexExpr *e, bool allowAtomic
             } else {
                 VexCheck_exprLivenessImpl(sc, op, false);
             }
+            {
+                VexInferredType pot = VexCheck_inferType(sc, op);
+                if (pot.isKnown && !pot.isSlice && vex_prim_is_bits(pot.name)) {
+                    vex_err_op_unary_requires_numeric_operand_got((*sc).filename, (u32)((*e).line), (u32)((*e).col), VexStr_fromParts(pot.name.data, (bytes)((i32) pot.name.len)), "");
+                    (*sc).hadError = true;
+                }
+            }
             if (op && (*op).kind == VEX_EXPR_IDENT) {
                 VexLocalVar *v = VexScope_find(sc, (*op).as.lit);
                 if (v && ((*v).isFinal || (!(*v).isSlice && VexCheck_isFinalWrapperType(sc, (*v).typeName)))) {
@@ -752,7 +754,8 @@ fn VexCheck_exprLivenessImpl(VexScope *sc, readonly VexExpr *e, bool allowAtomic
                      VexStr_equalsC(calName, "UTF8") ||
                      VexStr_equalsC(calName, "Math") ||
                      VexStr_equalsC(calName, "Memory") ||
-                     VexStr_equalsC(calName, "ObjC"));
+                     VexStr_equalsC(calName, "ObjC") ||
+                     VexStr_equalsC(calName, "Bool"));
                 if (isBuiltinStateless) {
                     vex_err_ctor_class_does_not_allow_any((*sc).filename, (u32)((*e).line), (u32)((*e).col), VexStr_fromParts(calName.data, (bytes)((i32) calName.len)));
                     (*sc).hadError = true;
@@ -885,6 +888,7 @@ fn VexCheck_exprLivenessImpl(VexScope *sc, readonly VexExpr *e, bool allowAtomic
                     VexStr fldLit = (*(*e).as.call.callee).as.member.field;
                     if (VexStr_equalsC(objLit, "Console") &&
                         (VexStr_equalsC(fldLit, "print") || VexStr_equalsC(fldLit, "printf") ||
+                         VexStr_equalsC(fldLit, "cprint") || VexStr_equalsC(fldLit, "cwrite") ||
                          VexStr_equalsC(fldLit, "throw") || VexStr_equalsC(fldLit, "readLine"))) {
                         vex_err_hot_cannot_call_console_inside_hotcode((*sc).filename, (u32)((*e).line), (u32)((*e).col), VexStr_fromParts(fldLit.data, (bytes)((i32) fldLit.len)));
                         (*sc).hadError = true;
@@ -918,7 +922,43 @@ fn VexCheck_exprLivenessImpl(VexScope *sc, readonly VexExpr *e, bool allowAtomic
                     readonly VexExpr *obj = (*(*e).as.call.callee).as.member.object;
                     mname = (*(*e).as.call.callee).as.member.field;
                     if (obj && (*obj).kind == VEX_EXPR_IDENT) {
-                        cls = VexCheck_findClass((*sc).files, (*sc).fileCount, (*obj).as.lit);
+                        VexStr targetName = (*obj).as.lit;
+                        if ((*sc).currentFile) {
+                            bytes vexcClassMatches = 0u;
+                            bool matchedAlias = false;
+                            for (bytes ii = 0u; ii < (*(*sc).currentFile).importCount; ii++) {
+                                readonly VexImport *imp = &(*(*sc).currentFile).imports[ii];
+                                if (!(*imp).isExtern || !(*imp).isVexc) {
+                                    continue;
+                                }
+                                if ((*imp).externAlias.len > 0u && VexStr_equals((*imp).externAlias, targetName)) {
+                                    matchedAlias = true;
+                                    for (bytes fi = 0u; fi < (*sc).fileCount; fi++) {
+                                        if ((*sc).files[fi].isFromVexc &&
+                                            VexStr_equals((*sc).files[fi].vexcAlias, targetName)) {
+                                            cls = &(*sc).files[fi];
+                                            break;
+                                        }
+                                    }
+                                    break;
+                                }
+                                if ((*imp).resolvedClassName.len > 0u &&
+                                    VexStr_equals((*imp).resolvedClassName, targetName)) {
+                                    vexcClassMatches = vexcClassMatches + 1u;
+                                }
+                            }
+                            if (!matchedAlias && vexcClassMatches > 1u) {
+                                fprintf(stderr,
+                                        "%s:%u:%u: error: [AMBIGUOUS]: class '%.*s' is exported by multiple #import #extern libraries; qualify using Alias.%.*s\n",
+                                        (*sc).filename, (u32)((*e).line), (u32)((*e).col),
+                                        (i32) targetName.len, targetName.data,
+                                        (i32) mname.len, mname.data);
+                                (*sc).hadError = true;
+                            }
+                        }
+                        if (!cls) {
+                            cls = VexCheck_findClass((*sc).files, (*sc).fileCount, targetName);
+                        }
                         if (cls && (*e).as.call.genericArgCount > 0u) {
                             VexCheck_checkGenericArity(sc, (*cls).className, (*e).as.call.genericArgCount, (*e).line, (*e).col);
                             VexCheck_checkGenericBounds(sc, (*cls).className, (*e).as.call.genericArgs,
@@ -927,7 +967,8 @@ fn VexCheck_exprLivenessImpl(VexScope *sc, readonly VexExpr *e, bool allowAtomic
                     }
                 } else if ((*(*e).as.call.callee).kind == VEX_EXPR_IDENT) {
                     VexStr calLit = (*(*e).as.call.callee).as.lit;
-                    if (!VexCheck_classHasExternFn((*sc).currentFile, calLit)) {
+                    if (VexCheck_findMethod((*sc).currentFile, calLit) != nullptr ||
+                        !VexCheck_classHasExternFn((*sc).currentFile, calLit)) {
                         cls = (*sc).currentFile;
                         mname = calLit;
                     }
@@ -1139,6 +1180,15 @@ fn VexCheck_exprLivenessImpl(VexScope *sc, readonly VexExpr *e, bool allowAtomic
 
         case VEX_EXPR_UNARY:
             VexCheck_exprLiveness(sc, (*e).as.unary.operand);
+            if ((*e).as.unary.op == VEX_TOK_BANG) {
+                readonly VexExpr *op = (*e).as.unary.operand;
+                if (op && (*op).kind == VEX_EXPR_UNARY && (*op).as.unary.op == VEX_TOK_BANG && (*op).as.unary.operand) {
+                    VexInferredType innerTy = VexCheck_inferType(sc, (*op).as.unary.operand);
+                    if (innerTy.isKnown && !innerTy.isSlice && VexStr_equalsC(innerTy.name, "bool")) {
+                        vex_hint_h_style_002_simplifiable_expression((*sc).filename, (u32)((*e).line), (u32)((*e).col), "x");
+                    }
+                }
+            }
             if ((*e).as.unary.op == VEX_TOK_PLUS_PLUS || (*e).as.unary.op == VEX_TOK_MINUS_MINUS) {
                 readonly VexExpr *op = (*e).as.unary.operand;
                 if (op && (*op).kind == VEX_EXPR_IDENT) {
@@ -1160,28 +1210,55 @@ fn VexCheck_exprLivenessImpl(VexScope *sc, readonly VexExpr *e, bool allowAtomic
             VexCheck_checkUnaryOp(sc, e);
             break;
 
-        case VEX_EXPR_BINARY:
-            VexCheck_exprLiveness(sc, (*e).as.binary.left);
-            VexCheck_exprLiveness(sc, (*e).as.binary.right);
-            if ((*sc).inHotcode && (*e).as.binary.op == VEX_TOK_PLUS) {
-                VexInferredType lt = VexCheck_inferType(sc, (*e).as.binary.left);
-                VexInferredType rt = VexCheck_inferType(sc, (*e).as.binary.right);
+        case VEX_EXPR_BINARY: {
+            readonly VexExpr *bl = (*e).as.binary.left;
+            readonly VexExpr *br = (*e).as.binary.right;
+            VexTokenKind bop = (*e).as.binary.op;
+            VexCheck_exprLiveness(sc, bl);
+            VexCheck_exprLiveness(sc, br);
+            if ((*sc).inHotcode && bop == VEX_TOK_PLUS) {
+                VexInferredType lt = VexCheck_inferType(sc, bl);
+                VexInferredType rt = VexCheck_inferType(sc, br);
                 if ((lt.isKnown && !lt.isSlice && VexStr_equalsC(lt.name, "string")) ||
                     (rt.isKnown && !rt.isSlice && VexStr_equalsC(rt.name, "string"))) {
                     vex_err_hot_cannot_concatenate_strings_inside_hotcode((*sc).filename, (u32)((*e).line), (u32)((*e).col));
                     (*sc).hadError = true;
                 }
             }
-            if ((*e).as.binary.op == VEX_TOK_EQ || (*e).as.binary.op == VEX_TOK_NEQ) {
-                bool lClass = VexCheck_isClassInstanceExpr(sc, (*e).as.binary.left);
-                bool rClass = VexCheck_isClassInstanceExpr(sc, (*e).as.binary.right);
+            if (bop == VEX_TOK_EQ || bop == VEX_TOK_NEQ) {
+                bool lClass = VexCheck_isClassInstanceExpr(sc, bl);
+                bool rClass = VexCheck_isClassInstanceExpr(sc, br);
                 if (lClass && rClass) {
                     vex_err_eq_cannot_compare_class_instances_use((*sc).filename, (u32)((*e).line), (u32)((*e).col));
                     (*sc).hadError = true;
                 }
+                if (bl && br) {
+                    if ((*br).kind == VEX_EXPR_BOOL && (*bl).kind != VEX_EXPR_BOOL) {
+                        bool isPos = (bop == VEX_TOK_EQ) ? (*br).as.boolVal : !(*br).as.boolVal;
+                        vex_hint_h_style_002_simplifiable_expression((*sc).filename, (u32)((*e).line), (u32)((*e).col), isPos ? "x" : "!x");
+                    } else if ((*bl).kind == VEX_EXPR_BOOL && (*br).kind != VEX_EXPR_BOOL) {
+                        bool isPos = (bop == VEX_TOK_EQ) ? (*bl).as.boolVal : !(*bl).as.boolVal;
+                        vex_hint_h_style_002_simplifiable_expression((*sc).filename, (u32)((*e).line), (u32)((*e).col), isPos ? "x" : "!x");
+                    }
+                }
+            } else if (bl && br) {
+                bool lZero = (*bl).kind == VEX_EXPR_INT && VexStr_equalsC((*bl).as.lit, "0");
+                bool rZero = (*br).kind == VEX_EXPR_INT && VexStr_equalsC((*br).as.lit, "0");
+                bool lOne = (*bl).kind == VEX_EXPR_INT && VexStr_equalsC((*bl).as.lit, "1");
+                bool rOne = (*br).kind == VEX_EXPR_INT && VexStr_equalsC((*br).as.lit, "1");
+                bool lNonInt = (*bl).kind != VEX_EXPR_INT;
+                bool rNonInt = (*br).kind != VEX_EXPR_INT;
+                if (((bop == VEX_TOK_PLUS || bop == VEX_TOK_PIPE || bop == VEX_TOK_CARET) &&
+                     ((rZero && lNonInt) || (lZero && rNonInt))) ||
+                    (bop == VEX_TOK_MINUS && rZero && lNonInt) ||
+                    (bop == VEX_TOK_STAR && ((rOne && lNonInt) || (lOne && rNonInt))) ||
+                    (bop == VEX_TOK_SLASH && rOne && lNonInt)) {
+                    vex_hint_h_style_002_simplifiable_expression((*sc).filename, (u32)((*e).line), (u32)((*e).col), "x");
+                }
             }
             VexCheck_checkBinaryOp(sc, e);
             break;
+        }
 
 
 

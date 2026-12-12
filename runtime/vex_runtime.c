@@ -1098,6 +1098,45 @@ u32 vex_rgba8_from_color(VexColor c)
     return (r << 24u) | (g << 16u) | (b << 8u) | a;
 }
 
+static bool vex_console_use_color(void)
+{
+    if (getenv("NO_COLOR") != nullptr) {
+        return false;
+    }
+    if (getenv("VEX_FORCE_COLOR") != nullptr) {
+        return true;
+    }
+#if defined(_WIN32)
+    return _isatty(1) != 0;
+#else
+    return isatty(1) != 0;
+#endif
+}
+
+fn vex_console_color_begin_rgba8(u32 rgba)
+{
+    if (!vex_console_use_color()) {
+        return;
+    }
+    u32 r = (rgba >> 24u) & 0xFFu;
+    u32 g = (rgba >> 16u) & 0xFFu;
+    u32 b = (rgba >> 8u) & 0xFFu;
+    fprintf(stdout, "\x1b[38;2;%u;%u;%um", (unsigned int) r, (unsigned int) g, (unsigned int) b);
+}
+
+fn vex_console_color_begin_color(VexColor c)
+{
+    vex_console_color_begin_rgba8(vex_rgba8_from_color(c));
+}
+
+fn vex_console_color_end(void)
+{
+    if (!vex_console_use_color()) {
+        return;
+    }
+    fputs("\x1b[0m", stdout);
+}
+
 fn vex_print_color_stream(FILE *out, VexColor c)
 {
     fprintf(out, "color(%g, %g, %g, %g)", (f64) c.r, (f64) c.g, (f64) c.b, (f64) c.a);
